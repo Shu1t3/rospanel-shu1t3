@@ -13,6 +13,22 @@
 * **docs:** build the fork site from the Russian README ([0933594](https://github.com/Shu1t3/rospanel-shu1t3/commit/09335947e51dbfdd2f37eb6adcabacc0b4646492))
 * **xray:** keep node XHTTP reachable when Vision is disabled ([5762892](https://github.com/Shu1t3/rospanel-shu1t3/commit/5762892395837ecfe91fde2319beaa49373968e3))
 
+### Русский
+
+* **Tor через WebTunnel.** Обновите мастер и агент выбранной ноды. В настройках «VLESS → Tor» вставьте строки мостов и запустите установку. На Debian и Ubuntu с systemd панель устанавливает клиент транспорта, при необходимости настраивает AppArmor и проверяет выход через Tor. Для работы нужны доступные мосты.
+* **Повторная проверка и замена.** Проверка сохраняет текущие мосты. Для замены укажите полный новый список. Если применение или проверка выхода завершится ошибкой, установщик восстановит предыдущую управляемую конфигурацию, если она была. Автоматического перехода на прямой Tor нет.
+* **Установка вручную.** На сервере выполните `sudo /usr/local/bin/rospanel tor install --webtunnel` и вставьте мосты по запросу. Для проверки используйте `sudo /usr/local/bin/rospanel tor check`. Перед отправкой системных журналов удалите из них адреса мостов.
+* **XHTTP на нодах.** XHTTP-TLS продолжает принимать подключения при выключенном VLESS Vision. Если порт уже занят ранее настроенным пользовательским входом, он сохраняет порт, а недоступный профиль XHTTP исключается из подписки.
+* **Документация.** Исправлены сборка сайта из русского README и ссылки на руководства по Tor, мульти-хопу и переносу мастера.
+
+### English
+
+* **Tor over WebTunnel.** Update the master and the selected node agent. Paste bridge lines in the VLESS → Tor settings and start installation. On Debian and Ubuntu with systemd, the panel installs the transport client, adjusts AppArmor when needed and verifies Tor egress. Reachable bridges are required.
+* **Checks and replacement.** Rechecking preserves the current bridges. Supply a complete list to replace them. If applying the configuration or verifying egress fails, the installer restores the previous managed configuration when available. It does not fall back to direct Tor.
+* **Manual setup.** Run `sudo /usr/local/bin/rospanel tor install --webtunnel` on the host and enter the bridges when prompted. Verify with `sudo /usr/local/bin/rospanel tor check`. Redact bridge addresses before sharing system logs.
+* **Node XHTTP.** XHTTP over TLS stays available when VLESS Vision is off. Existing custom listeners retain their port on upgrade, and subscriptions omit conflicting XHTTP profiles.
+* **Documentation.** Fixed the site build with the Russian README and links to the Tor, multi-hop and master migration guides.
+
 ## [5.13.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.1...v5.13.0) (2026-12-13)
 
 
