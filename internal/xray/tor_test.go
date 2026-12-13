@@ -105,7 +105,7 @@ func TestTorRealXray(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin := func(body string) string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
@@ -183,7 +183,9 @@ func TestTorRealXray(t *testing.T) {
 		check(normal, "http://1.1.1.1/", "direct")
 	}
 
-	dns.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if err := dns.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := dns.ReadFrom(make([]byte, 512)); !os.IsTimeout(err) {
 		t.Fatalf("unexpected DNS traffic: %v", err)
 	}
