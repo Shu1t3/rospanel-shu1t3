@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.14.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.13.0...v5.14.0) (2026-12-13)
+
+
+### Features
+
+* **tor:** install WebTunnel bridges from the panel and CLI ([c3c14a8](https://github.com/Shu1t3/rospanel-shu1t3/commit/c3c14a89b40ba7edb07ffcdfde1f32c709cdfabb))
+
+
+### Bug Fixes
+
+* **docs:** build the fork site from the Russian README ([0933594](https://github.com/Shu1t3/rospanel-shu1t3/commit/09335947e51dbfdd2f37eb6adcabacc0b4646492))
+* **xray:** keep node XHTTP reachable when Vision is disabled ([5762892](https://github.com/Shu1t3/rospanel-shu1t3/commit/5762892395837ecfe91fde2319beaa49373968e3))
+
 ## [5.13.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.1...v5.13.0) (2026-12-13)
 
 
