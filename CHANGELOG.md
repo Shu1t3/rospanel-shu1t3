@@ -1,5 +1,36 @@
 # Changelog
 
+## [5.13.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.1...v5.13.0) (2026-12-13)
+
+
+### Features
+
+* **xray:** add optional per-server Tor profiles and panel installation ([d14b8de](https://github.com/Shu1t3/rospanel-shu1t3/commit/d14b8dea5c8de6d1f0a12ad207343b2f3ad3673f))
+
+
+### Bug Fixes
+
+* **build:** use Go 1.27.5 and patched x/net for release builds ([e3699cb](https://github.com/Shu1t3/rospanel-shu1t3/commit/e3699cbd7e9b18676e36d9ad4d18e7325f08b1ca))
+
+### Русский
+
+* **Отдельный профиль Tor.** В дополнительных подключениях выберите «VLESS → Tor». На каждом сервере можно добавить вход VLESS + REALITY на свободном TCP-порту. Tor по умолчанию выключен. Обычные подключения сохраняют свои маршруты.
+* **Установка и запуск.** Обновите мастер и агент выбранной ноды. На Debian и Ubuntu с systemd администратор с правом `servers.manage` может установить и запустить Tor из панели. Установка выполняется в фоне. Затем проверьте выход через Tor и сохраните профиль. Для ручной установки панель показывает команду.
+* **Маршрутизация.** Xray передаёт TCP через локальный SOCKS5 на `127.0.0.1:9050`. UDP блокируется. Если Tor недоступен, этот профиль перестаёт передавать трафик без переключения на прямой выход.
+* **Доступ.** Профиль использует отдельный UUID и общие лимиты учётной записи. Проверьте права групп до обновления подписок. Пользователи без групп получают все стандартные дополнительные подключения.
+
+* **Сборка.** Бинарные файлы и Docker-образы собираются с Go 1.27.5. Обновлены `golang.org/x/net` до 0.64.0 и `golang.org/x/crypto` до 0.60.0.
+
+[Установка, проверка и ограничения](https://github.com/Shu1t3/rospanel-shu1t3/blob/v5.13.0/docs/TOR.md)
+
+### English
+
+* **Optional Tor profile.** Select VLESS → Tor under additional connections to add a VLESS + REALITY listener on a separate TCP port per server. Tor is off by default. Existing connections keep their routes.
+* **Installation and startup.** Update the master and the selected node agent. On Debian and Ubuntu with systemd, admins with `servers.manage` can install and start Tor in the background from the panel. Verify the Tor exit and save the profile separately. A copyable command is available for manual installation.
+* **Routing.** Xray sends TCP through the local SOCKS5 listener at `127.0.0.1:9050` and blocks UDP. If Tor becomes unavailable, the profile stops passing traffic without falling back to a direct connection.
+* **Access.** The profile uses a separate UUID and shares the account limits. Review group permissions before refreshing subscriptions. Users without groups receive all standard additional connections.
+* **Build.** Linux binaries and Docker images now use Go 1.27.5, `golang.org/x/net` 0.64.0 and `golang.org/x/crypto` 0.60.0.
+
 ## [5.12.1](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.0...v5.12.1) (2026-11-23)
 
 
