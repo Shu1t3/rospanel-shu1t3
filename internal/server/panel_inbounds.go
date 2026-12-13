@@ -1,10 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/core"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
@@ -15,15 +19,50 @@ import (
 // node id otherwise), because an inbound belongs to exactly one machine — its port,
 // its REALITY identity and its hop range are all facts about that box.
 
-// serverTor only accepts the server ID. The target runs its bundled installer.
+// A bodyless POST installs or checks the existing mode. A body can only
+// request WebTunnel. Bad bridge input must never fall back to direct Tor.
 func (rt *Router) serverTor(w http.ResponseWriter, r *http.Request, serverID int64) {
-	state, err := rt.mgr.TorClient(serverID, r.Method == http.MethodPost)
+	w.Header().Set("Cache-Control", "no-store")
+	start := r.Method == http.MethodPost
+	var bridges string
+	if start && r.ContentLength != 0 {
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			writeErrCode(w, http.StatusUnsupportedMediaType, "err.expectJSON", "ожидается application/json")
+			return
+		}
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
+		// Read the entire bounded body before starting work. A truncated
+		// request or extra JSON following valid lines must fail as a whole.
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		var req map[string]string
+		if err != nil || json.Unmarshal(raw, &req) != nil || len(req) != 1 {
+			writeErrCode(w, http.StatusBadRequest, "err.badRequestBody", "неверное тело запроса")
+			return
+		}
+		canonical, err := torinstaller.ParseBridges(req["bridges"])
+		if err != nil {
+			writeErrCode(w, http.StatusBadRequest, "err.badRequestBody", "неверное тело запроса")
+			return
+		}
+		bridges = canonical
+	}
+	status, err := rt.mgr.TorClient(serverID, start, bridges)
 	if err != nil {
 		writeManagerErr(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]string{"state": state, "install_command": torinstaller.ManualCommand(state)})
+	if start {
+		auditDetails(r, map[string]any{"server_id": serverID, "set_bridges": bridges != "", "state": status.State})
+	}
+	manual := status.State
+	if !status.WebTunnelSupported {
+		manual = "unknown" // A legacy agent may support direct Tor only.
+	}
+	writeJSON(w, http.StatusOK, struct {
+		core.TorStatus
+		InstallCommand   string `json:"install_command"`
+		WebTunnelCommand string `json:"webtunnel_command"`
+	}{status, torinstaller.ManualCommand(status.State), torinstaller.ManualWebTunnelCommand(manual)})
 }
 
 // serverInbounds lists one server's custom inbounds.

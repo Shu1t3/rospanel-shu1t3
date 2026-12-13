@@ -981,7 +981,12 @@ func (a *Agent) syncLoop(ctx context.Context) {
 		// batch (that's what AckReport means), so clearing it here avoids re-sending
 		// it and losing nothing if the process restarts for an update.
 		a.settleReport(resp.AckReport, resp.QuotaLeft)
-		if id := resp.TorInstall; id != "" && id != a.torAck {
+		if cmd := resp.TorWebTunnel; cmd != nil {
+			if cmd.ID != "" && cmd.ID != a.torAck && cmd.Bridges != "" {
+				a.torAck = cmd.ID
+				a.tor.StartWithBridges(ctx, cmd.Bridges, a.interruptWait)
+			}
+		} else if id := resp.TorInstall; id != "" && id != a.torAck {
 			a.torAck = id
 			a.tor.Start(ctx, a.interruptWait)
 		}
@@ -1233,8 +1238,15 @@ func (a *Agent) buildSyncRequest() nodeapi.SyncRequest {
 	a.retryMTProto()
 	_ = a.turn.Retry() // still failing is reported below, as TurnDown
 	conns, connsMore := a.takeConns(connsChunkMax)
+	torState := a.tor.Status()
+	mode, bootstrap := a.tor.Details()
+	details := &nodeapi.TorDetails{WebTunnelSupported: true, Mode: mode}
+	if bootstrap >= 0 {
+		details.Bootstrap = &bootstrap
+	}
 	req := nodeapi.SyncRequest{
-		TorState:          a.tor.Status(),
+		TorDetails:        details,
+		TorState:          torState,
 		TorAck:            a.torAck,
 		ReverseChainGuard: ipblock.CanEnforce(),
 		ConfigHash:        hash,

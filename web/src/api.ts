@@ -3665,14 +3665,21 @@ export const getInboundCatalog = () => api<InboundCatalog>('api/inbounds/catalog
 
 export interface TorStatus {
   install_command: string
+  webtunnel_command: string
+  webtunnel_supported: boolean
+  mode: 'direct' | 'webtunnel' | ''
+  bootstrap?: number
   state: 'unknown' | 'unsupported' | 'absent' | 'stopped' | 'running' | 'ready' | 'pending' | 'installing' | 'failed' | 'external' | 'offline'
 }
 
 export const getTorStatus = (serverId: number) =>
   api<TorStatus>(`api/servers/${serverId}/tor`)
 
-export const installTor = (serverId: number) =>
-  api<TorStatus>(`api/servers/${serverId}/tor`, { method: 'POST' })
+export const installTor = (serverId: number, bridges?: string) =>
+  api<TorStatus>(`api/servers/${serverId}/tor`, {
+    method: 'POST',
+    body: bridges === undefined ? undefined : JSON.stringify({ bridges }),
+  })
 
 export const listInbounds = (serverId: number) =>
   api<Inbound[]>(`api/servers/${serverId}/inbounds`)

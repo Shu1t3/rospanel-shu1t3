@@ -4,10 +4,13 @@ package torinstaller
 import (
 	"context"
 	_ "embed"
+	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,19 +30,52 @@ func ManualCommand(state string) string {
 	}
 }
 
-// InstallCLI runs the same trusted script directly from a root terminal.
-func InstallCLI() error {
-	cmd := exec.Command("/bin/bash", "-s")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(script), os.Stdout, os.Stderr
+// ManualWebTunnelCommand never contains credentials or bridge addresses.
+func ManualWebTunnelCommand(state string) string {
+	switch state {
+	case "unsupported", "unknown", "offline":
+		return "sudo bash -s -- --webtunnel-tty <<'ROSPANEL_TOR'\n" + script + "ROSPANEL_TOR"
+	default:
+		return "sudo /usr/local/bin/rospanel tor install --webtunnel"
+	}
+}
+
+// RunCLI uses the controlling terminal when prompting. Piped bridge lists
+// go only to stdin and are never expanded as shell source.
+func RunCLI(params []string) error {
+	args := []string{"-c", script, "rospanel-tor"}
+	switch {
+	case len(params) == 1 && params[0] == "check":
+		args = append(args, "--check")
+	case len(params) == 1 && params[0] == "install":
+		// No arguments means preserve the current transport.
+	case len(params) == 2 && params[0] == "install" && params[1] == "--webtunnel":
+		info, err := os.Stdin.Stat()
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeCharDevice != 0 {
+			args = append(args, "--webtunnel-tty")
+		} else {
+			args = append(args, "--webtunnel")
+		}
+	default:
+		return errors.New("usage: rospanel tor check | rospanel tor install [--webtunnel]")
+	}
+	cmd := exec.Command("/bin/bash", args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
 // Installer belongs to one host. Its zero value is ready for use.
 type Installer struct {
-	mu      sync.Mutex
-	state   string
-	pid     string
-	checked time.Time
+	mu         sync.Mutex
+	state      string
+	pid        string
+	checked    time.Time
+	started    time.Time
+	progressAt time.Time
+	progress   int
 }
 
 // The default Debian unit's PID file may be unreadable inside the node sandbox.
@@ -66,21 +102,29 @@ func hostStatus() string {
 }
 
 func configStatus(path string) string {
+	state, _ := inspectConfig(path)
+	return state
+}
+
+func inspectConfig(path string) (string, string) {
 	stat, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return "absent"
+		return "absent", ""
 	}
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 4096 {
-		return "external"
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 34000 {
+		return "external", ""
 	}
 	cfg, err := os.ReadFile(path)
+	if err == nil && webTunnelConfig(string(cfg)) {
+		return "managed", "webtunnel"
+	}
 	// Compare with the exact here-document the installer writes.
 	_, rest, _ := strings.Cut(script, "cat <<'TOR'\n")
 	want, _, ok := strings.Cut(rest, "\nTOR\n")
 	if err != nil || !ok || string(cfg) != want+"\n" {
-		return "external"
+		return "external", ""
 	}
-	return "managed"
+	return "managed", "direct"
 }
 
 // Status only inspects local state. A restart invalidates the last successful
@@ -118,7 +162,18 @@ func (i *Installer) status(host string, probe func() string) string {
 // Start schedules a single operator-requested installation or recheck. ctx
 // should be the service lifetime, independent of the requesting HTTP client.
 func (i *Installer) Start(ctx context.Context, onDone ...func()) string {
-	return i.start(ctx, hostStatus(), install, servicePID, onDone...)
+	return i.StartWithBridges(ctx, "", onDone...)
+}
+
+func (i *Installer) StartWithBridges(ctx context.Context, bridges string, onDone ...func()) string {
+	if bridges != "" {
+		canonical, err := ParseBridges(bridges)
+		if err != nil {
+			return "failed"
+		}
+		bridges = canonical
+	}
+	return i.start(ctx, hostStatus(), func(ctx context.Context) error { return install(ctx, bridges) }, servicePID, onDone...)
 }
 
 func (i *Installer) start(ctx context.Context, host string, run func(context.Context) error, probe func() string, onDone ...func()) string {
@@ -131,6 +186,9 @@ func (i *Installer) start(ctx context.Context, host string, run func(context.Con
 		return host
 	}
 	i.state = "installing"
+	i.started = time.Now()
+	i.progressAt = time.Time{}
+	i.progress = -1
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, 11*time.Minute)
 		defer cancel()
@@ -155,12 +213,76 @@ func (i *Installer) start(ctx context.Context, host string, run func(context.Con
 
 // RosPanel's own service has ProtectSystem=strict. Use a named, time-limited
 // transient unit so apt can write without changing the panel's sandbox.
-// No user input, environment or shell arguments come from the API.
-func install(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", "--unit=rospanel-install-tor.service",
-		"--pipe", "--wait", "--collect", "--property=RuntimeMaxSec=600", "--setenv=DEBIAN_FRONTEND=noninteractive",
-		"/bin/bash", "-s")
-	cmd.Stdin = strings.NewReader(script)
+// Bridge data travels through stdin, separate from the fixed bash program.
+func install(ctx context.Context, bridges string) error {
+	args := []string{"--unit=rospanel-install-tor.service",
+		"--pipe", "--wait", "--collect", "--property=RuntimeMaxSec=600", "--setenv=DEBIAN_FRONTEND=noninteractive"}
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", append(args, installerArgs(bridges != "")...)...)
+	cmd.Stdin = io.MultiReader(strings.NewReader(script), strings.NewReader("\x00"), strings.NewReader(bridges))
 	cmd.WaitDelay = time.Second
 	return cmd.Run()
+}
+
+// Passing the installer itself in argv lets systemd expand shell variables.
+// Read exactly the trusted prefix from the pipe as code. The remaining bytes
+// are consumed as data by read_bridges, never as part of the program.
+func installerArgs(webTunnel bool) []string {
+	program := `IFS= read -r -d '' installer && exec /bin/bash -c "$installer" rospanel-tor`
+	if webTunnel {
+		program += " --webtunnel"
+	}
+	return []string{"/bin/bash", "-c", program}
+}
+
+// Details reports the on-disk mode and, during setup only, bootstrapping
+// for the current systemd invocation. Only a verified exit marks Tor ready.
+func (i *Installer) Details() (string, int) {
+	_, mode := inspectConfig("/etc/tor/torrc")
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	switch i.state {
+	case "ready":
+		return mode, 100
+	case "installing":
+		if time.Since(i.progressAt) >= 3*time.Second {
+			i.progress = bootstrap(i.started)
+			i.progressAt = time.Now()
+		}
+		return mode, i.progress
+	case "failed":
+		if !i.progressAt.IsZero() {
+			return mode, i.progress
+		}
+		return mode, -1
+	default:
+		return mode, -1
+	}
+}
+
+func bootstrap(start time.Time) int {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	id, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "-p", "InvocationID", "--value", "tor@default.service").Output()
+	invocation := strings.TrimSpace(string(id))
+	if err != nil || len(invocation) != 32 {
+		return -1
+	}
+	out, err := exec.CommandContext(ctx, "/usr/bin/journalctl", "--no-pager", "-b", "-o", "cat", "-n", "1", "--since=@"+strconv.FormatInt(start.Unix(), 10), "--grep=Bootstrapped [0-9]+%", "_SYSTEMD_INVOCATION_ID="+invocation).Output()
+	if err != nil {
+		return -1
+	}
+	return parseProgress(string(out))
+}
+
+func parseProgress(log string) int {
+	_, rest, ok := strings.Cut(log, "Bootstrapped ")
+	if !ok {
+		return -1
+	}
+	value, _, ok := strings.Cut(rest, "%")
+	n, err := strconv.Atoi(value)
+	if !ok || err != nil || n < 0 || n > 100 {
+		return -1
+	}
+	return n
 }

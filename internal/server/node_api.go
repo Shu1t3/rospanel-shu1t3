@@ -189,7 +189,13 @@ func (rt *Router) handleNodeSync(w http.ResponseWriter, r *http.Request) {
 	// return no-change so the agent loops. The timer is stopped explicitly so an
 	// early wake (the common case — any user change wakes every node) doesn't leave
 	// a timer alive for the rest of the hold.
-	timer := time.NewTimer(nodeSyncHold())
+	hold := nodeSyncHold()
+	// Bootstrap can finish inside one ordinary hold. Let the panel see
+	// intermediate progress only while this agent runs an installation.
+	if req.TorState == "installing" && req.TorDetails != nil {
+		hold = 3 * time.Second
+	}
+	timer := time.NewTimer(hold)
 	defer timer.Stop()
 	select {
 	case <-wake:
@@ -280,7 +286,12 @@ func (rt *Router) writeNodeSync(w http.ResponseWriter, r *http.Request, nodeID, 
 		// arrives or the waiter gives up, so a probe that misses one round trip is
 		// simply asked again on the next.
 		resp.ProbePorts = rt.mgr.NodeProbePorts(nodeID)
-		resp.TorInstall = rt.mgr.NodeTorInstall(nodeID)
+		if cmd := rt.mgr.NodeTorInstall(nodeID); cmd.Bridges != "" {
+			resp.TorWebTunnel = &cmd
+			w.Header().Set("Cache-Control", "no-store")
+		} else {
+			resp.TorInstall = cmd.ID
+		}
 		// A candidate config an operator is waiting on a verdict for. Like the probes
 		// it is not "taken": it stays pending until answered or abandoned, so missing
 		// one round trip only means asking again on the next.

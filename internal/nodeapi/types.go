@@ -73,13 +73,27 @@ type JoinResponse struct {
 	NodeAPI  string `json:"node_api"` // node-API path segment (in case the URL is bare)
 }
 
+// TorDetails is optional on older agents. Never report bridge lines or URLs.
+type TorDetails struct {
+	WebTunnelSupported bool   `json:"webtunnel_supported"`
+	Mode               string `json:"mode"`
+	Bootstrap          *int   `json:"bootstrap,omitempty"`
+}
+
+// TorCommand carries a short-lived request, never part of persisted node state.
+type TorCommand struct {
+	ID      string `json:"id"`
+	Bridges string `json:"bridges"`
+}
+
 // SyncRequest is the body of every long-poll. The node states what it currently
 // has applied (config_hash) and reports its health + accumulated traffic deltas.
 type SyncRequest struct {
-	TorState          string   `json:"tor_state,omitempty"`
-	TorAck            string   `json:"tor_ack,omitempty"` // last accepted installation request ID
-	ReverseChainGuard bool     `json:"reverse_chain_guard,omitempty"`
-	MultiHopApplied   []string `json:"multi_hop_applied,omitempty"`
+	TorDetails        *TorDetails `json:"tor_details,omitempty"`
+	TorState          string      `json:"tor_state,omitempty"`
+	TorAck            string      `json:"tor_ack,omitempty"` // last accepted installation request ID
+	ReverseChainGuard bool        `json:"reverse_chain_guard,omitempty"`
+	MultiHopApplied   []string    `json:"multi_hop_applied,omitempty"`
 	// ConfigHash is the hash of the state the node has applied: NodeState.Hash, or for
 	// a split state its SplitState.Hash as the node computes it over what it holds.
 	ConfigHash string `json:"config_hash"`
@@ -445,10 +459,13 @@ type SiteSample struct {
 // the node has (Changed=true), otherwise held up to HoldSec and returned with
 // Changed=false so the node loops again.
 type SyncResponse struct {
-	TorInstall string     `json:"tor_install,omitempty"` // opaque request ID only, never a command line
-	Changed    bool       `json:"changed"`
-	AckReport  int64      `json:"ack_report"` // highest ReportID the panel has ingested
-	State      *NodeState `json:"state,omitempty"`
+	// Never use TorInstall for a WebTunnel command. A legacy agent ignores
+	// TorWebTunnel entirely instead of silently installing direct Tor.
+	TorWebTunnel *TorCommand `json:"tor_webtunnel,omitempty"`
+	TorInstall   string      `json:"tor_install,omitempty"` // opaque request ID only, never a command line
+	Changed      bool        `json:"changed"`
+	AckReport    int64       `json:"ack_report"` // highest ReportID the panel has ingested
+	State        *NodeState  `json:"state,omitempty"`
 	// Split and Delta are the state for an agent that speaks DeltaRev: all of it, or
 	// what changed since the state it holds. At most one of State, Split and Delta is
 	// set, and Changed is true with any of them.

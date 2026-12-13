@@ -186,13 +186,50 @@ function num(v: string): number {
 const netOf = (protocol: string) =>
   protocol === "hysteria2" || protocol === "turn-vk" ? "udp" : "tcp";
 
-function TorControls({ serverId, name }: { serverId: number; name: string }) {
+// The server validates addresses, hostnames and ports. Catch pasted command blocks
+// and incomplete bridges before asking the operator to confirm a host-wide change.
+function validBridges(lines: string[]) {
+  const format = /^(?:Bridge\s+)?webtunnel\s+(?:\[[a-fA-F0-9:]+\]|[\d.]+):\d{1,5}\s+[a-fA-F0-9]{40}\s+url=https:\/\/[^/\s]+\/\S+(?:\s+ver=\d+\.\d+\.\d+)?$/;
+  return lines.length > 0 && lines.length <= 16 && lines.join("\n").length <= 32768 &&
+    lines.every((line) => line.length <= 2048 && format.test(line));
+}
+
+type TorCheck = "unverified" | "ready" | "waiting" | "draft";
+
+function TorControls({
+  serverId, name, onCheck,
+}: {
+  serverId: number;
+  name: string;
+  onCheck?: (check: TorCheck) => void;
+}) {
   const { t } = useTranslation();
   const { confirm, confirmNode } = useConfirm();
   const [status, setStatus] = useState<TorStatus>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [bridgeAction, setBridgeAction] = useState<"preserve" | "replace" | "requested">("preserve");
+  const [bridges, setBridges] = useState("");
   const state = status?.state;
+  const waiting = state === "pending" || state === "installing";
+  const active = status?.mode === "webtunnel";
+  // Forget submitted addresses, retaining only enough context to offer the
+  // correct manual command if the host rolls back or goes offline.
+  const editBridges = bridgeAction === "replace" ||
+    (bridgeAction === "requested" && !waiting && state !== "ready" && state !== "running");
+  const lines = bridges.split("\n").map((line) => line.trim()).filter(Boolean);
+  const invalid = editBridges && !validBridges(lines);
+  const command = editBridges ? status?.webtunnel_command : status?.install_command;
+  const manual = !!status && (["unsupported", "offline", "unknown", "external"].includes(status.state) ||
+    (editBridges && !status.webtunnel_supported));
+  const check: TorCheck = (waiting && !error) || busy ? "waiting" : bridges.trim() ? "draft" :
+    !error && !editBridges && state === "ready" ? "ready" : "unverified";
+
+  useEffect(() => {
+    onCheck?.(check);
+    return () => onCheck?.("unverified");
+  }, [check, onCheck]);
+
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
@@ -207,21 +244,29 @@ function TorControls({ serverId, name }: { serverId: number; name: string }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (busy || (state !== "pending" && state !== "installing" && state !== "running")) return;
-    const timer = window.setTimeout(refresh, state === "running" ? 15000 : 5000);
+    if (busy || (!waiting && state !== "running")) return;
+    const timer = window.setTimeout(refresh, waiting ? 5000 : 15000);
     return () => window.clearTimeout(timer);
-  }, [busy, refresh, state]);
+  }, [busy, refresh, state, waiting]);
 
-  const action = t(state === "running" ? "inb.torVerify" : "inb.torInstall");
+  const action = t(editBridges ? "inb.torApplyBridges" :
+    state === "running" || state === "ready" ? "inb.torVerify" : "inb.torInstall");
   const install = async () => {
+    if (invalid || manual || busy || waiting) return;
     setBusy(true);
     try {
       const confirmed = await confirm({
         title: action,
-        body: t("inb.torConfirm", { name }),
+        body: t(editBridges ? "inb.torBridgeConfirm" : "inb.torConfirm", { name }),
         confirmLabel: action,
       });
-      if (confirmed) setStatus(await installTor(serverId));
+      if (!confirmed) return;
+      const next = await installTor(serverId, editBridges ? lines.join("\n") : undefined);
+      setStatus(next);
+      if (next.state === "installing" || next.state === "pending") {
+        setBridges("");
+        setBridgeAction(editBridges ? "requested" : "preserve");
+      }
     } catch (e) {
       notifyError(errMessage(e));
       await refresh();
@@ -231,28 +276,78 @@ function TorControls({ serverId, name }: { serverId: number; name: string }) {
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs text-ink-muted">{t("inb.torHint")}</p>
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-gray-200 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span role="status" className={cn("flex-1 text-sm", (error || state === "failed") && "text-danger")}>
+        {status?.mode && !waiting && <Badge>{active ? "WebTunnel" : t("inb.torDirect")}</Badge>}
+        <span role="status" className={cn("min-w-32 flex-1 text-sm",
+          (error || state === "failed") && "text-danger", !error && state === "ready" && "text-emerald-600")}>
           {error || (state ? t(`inb.torStatus.${state}`) : t("common.loading"))}
         </span>
         <Button size="sm" variant="light" color="gray" disabled={busy} onClick={refresh}>
           {t("common.refresh")}
         </Button>
-        {!error && (state === "absent" || state === "stopped" || state === "failed" || state === "running") && (
-          <Button size="sm" disabled={busy} onClick={install}>{action}</Button>
-        )}
       </div>
-      {status?.install_command && (
-        <details
-          className="text-sm"
-          open={["failed", "unsupported", "offline", "unknown"].includes(status.state)}
-        >
-          <summary className="cursor-pointer">{t("inb.torManual")}</summary>
-          <p className="my-2 text-xs text-ink-muted">{t("inb.torManualHint", { name })}</p>
-          <Code block copy className="max-h-48 overflow-y-auto">{status.install_command}</Code>
-        </details>
+      {status?.bootstrap != null && status.bootstrap >= 0 && (waiting || state === "running" || state === "failed") && (
+        <label className="flex items-center gap-2 text-xs">
+          {t("inb.torBootstrap")} {status.bootstrap}%
+          <progress className="h-2 min-w-0 flex-1 accent-brand-600" value={status.bootstrap} max={100} />
+        </label>
+      )}
+      <p className="text-xs text-ink-muted">{t("inb.torHint")}</p>
+      {status && (!waiting || error) && (
+        <>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            {t(active ? "inb.torReplace" : "inb.torUseBridges")}
+            <Switch
+              checked={editBridges}
+              disabled={busy}
+              onChange={(enabled) => {
+                setBridgeAction(enabled ? "replace" : "preserve");
+                if (!enabled) setBridges("");
+              }}
+            />
+          </label>
+          {editBridges && (
+            <>
+              <a className="self-start text-xs text-accent underline" href="https://bridges.torproject.org/"
+                target="_blank" rel="noreferrer">{t("inb.torGetBridges")}</a>
+              <p className="text-xs text-ink-muted">{t("inb.torRepo")}</p>
+              {!manual && (
+                <div spellCheck={false} translate="no" className="[&_textarea]:[direction:ltr]">
+                  <Textarea
+                    label={t("inb.torBridges")}
+                    value={bridges}
+                    onChange={setBridges}
+                    mono
+                    placeholder="webtunnel [IPv6]:443 … url=https://… ver=0.0.7"
+                  />
+                  {invalid && bridges.trim() && (
+                    <p className="mt-1 text-xs text-danger">{t("inb.torInvalidBridges")}</p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {!error && !manual && (
+            <Button className="self-start max-w-full" size="sm" disabled={busy || invalid} onClick={install}>
+              {action}
+            </Button>
+          )}
+          {command && (
+            <details className="text-sm" open={manual || state === "failed"}>
+              <summary className="cursor-pointer">{t("inb.torManual")}</summary>
+              <p className="my-2 text-xs text-ink-muted">{t("inb.torManualHint", { name })}</p>
+              {editBridges && <p className="mb-2 text-xs text-ink-muted">{t("inb.torBridgeManual")}</p>}
+              <Code block copy className="max-h-48 overflow-y-auto">{command}</Code>
+              {status.webtunnel_supported && (
+                <>
+                  <p className="my-2 text-xs text-ink-muted">{t("inb.torCheckOnly")}</p>
+                  <Code block copy>sudo /usr/local/bin/rospanel tor check</Code>
+                </>
+              )}
+            </details>
+          )}
+        </>
       )}
       {confirmNode}
     </div>
@@ -278,6 +373,8 @@ export function InboundsEditor({
 }) {
   const { t } = useTranslation();
   const canManage = useCan("servers.manage");
+  const [torCheck, setTorCheck] = useState<TorCheck>("unverified");
+  const { confirm, confirmNode } = useConfirm();
   const [list, setList] = useState<Inbound[] | null>(null);
   const [catalog, setCatalog] = useState<InboundCatalog | null>(null);
   const [editing, setEditing] = useState<{ id: number; v: InboundInput } | null>(null);
@@ -311,9 +408,20 @@ export function InboundsEditor({
     else run(task);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!editing) return;
     const v = editing.v;
+    if (v.protocol === "vless-tor" && canManage) {
+      if (torCheck === "waiting" || torCheck === "draft") {
+        notifyError(t(torCheck === "waiting" ? "inb.torWait" : "inb.torDraft"));
+        return;
+      }
+      if (v.enabled && torCheck !== "ready" && !await confirm({
+        title: t("inb.torSave"),
+        body: t("inb.torSaveHint"),
+        confirmLabel: t("inb.torSave"),
+      })) return;
+    }
     write(async () => {
       if (editing.id === 0) await createInbound(serverId, v);
       else await updateInbound(editing.id, v);
@@ -361,7 +469,12 @@ export function InboundsEditor({
 
   const full = list.length >= catalog.max;
   const torControls = canManage && (
-    <TorControls key={serverId} serverId={serverId} name={peers?.find((p) => p.id === serverId)?.name || `#${serverId}`} />
+    <TorControls
+      key={serverId}
+      serverId={serverId}
+      name={peers?.find((p) => p.id === serverId)?.name || `#${serverId}`}
+      onCheck={editing?.v.protocol === "vless-tor" ? setTorCheck : undefined}
+    />
   );
 
   return (
@@ -435,6 +548,7 @@ export function InboundsEditor({
         )}
       </Modal>
 
+      {confirmNode}
       <Modal
         open={!!confirmDel}
         onClose={() => setConfirmDel(null)}
