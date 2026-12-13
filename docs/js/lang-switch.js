@@ -6,8 +6,8 @@
  * page's counterpart. Pages without a translation fall back to that language's home.
  */
 (function () {
-  const BASE = "/rospanel/";
-  const HOME = { en: "", ru: "ru/", zh: "zh/", ar: "ar/", fa: "fa/" };
+  const BASE = "/rospanel-shu1t3/";
+  const HOME = { ru: "", zh: "zh/", ar: "ar/", fa: "fa/" };
   const BENCH = {
     en: "benchmarks/",
     ru: "benchmarks/ru/",
@@ -84,19 +84,15 @@
     for (const [lang, prefixes] of Object.entries(markers)) {
       if (prefixes.some((p) => path.startsWith(p))) return lang;
     }
-    return "en";
+    return page === HOME ? "ru" : "en";
   }
 
   function apply() {
-    document.querySelectorAll("a.md-select__link[hreflang]").forEach((a) => {
-      const lang = a.getAttribute("hreflang");
-      const href = targetFor(lang);
-      if (href) a.setAttribute("href", BASE + href);
-    });
-    document.querySelectorAll('link[rel="alternate"][hreflang]').forEach((l) => {
-      const lang = l.getAttribute("hreflang");
-      const href = targetFor(lang);
-      if (href) l.setAttribute("href", BASE + href);
+    const links = 'a.md-select__link[hreflang], link[rel="alternate"][hreflang]';
+    document.querySelectorAll(links).forEach((link) => {
+      const href = targetFor(link.getAttribute("hreflang"));
+      if (href === undefined) link.remove();
+      else link.setAttribute("href", BASE + href);
     });
 
     // The nav is static and labelled in English; keep its links on the page and

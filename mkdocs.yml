@@ -1,8 +1,8 @@
 site_name: RosPanel
 site_description: Self-hosted VPN panel on Xray-core — users, subscriptions, plans and payments, routing, multi-node.
-site_url: https://appsganin.github.io/rospanel/
-repo_url: https://github.com/AppsGanin/rospanel
-repo_name: AppsGanin/rospanel
+site_url: https://shu1t3.github.io/rospanel-shu1t3/
+repo_url: https://github.com/Shu1t3/rospanel-shu1t3
+repo_name: Shu1t3/rospanel-shu1t3
 edit_uri: edit/main/
 
 docs_dir: .site_src
@@ -41,19 +41,19 @@ theme:
 extra:
   alternate:
     - name: English
-      link: /rospanel/
+      link: /rospanel-shu1t3/
       lang: en
     - name: Русский
-      link: /rospanel/ru/
+      link: /rospanel-shu1t3/
       lang: ru
     - name: 简体中文
-      link: /rospanel/zh/
+      link: /rospanel-shu1t3/zh/
       lang: zh
     - name: العربية
-      link: /rospanel/ar/
+      link: /rospanel-shu1t3/ar/
       lang: ar
     - name: فارسی
-      link: /rospanel/fa/
+      link: /rospanel-shu1t3/fa/
       lang: fa
 
 extra_css:
@@ -86,6 +86,9 @@ plugins:
 
 nav:
   - Overview: index.md
+  - Переезд мастера: migration.md
+  - Мульти-хоп: multihop.md
+  - Tor: tor.md
   - API: api/index.md
   - API reference: api/reference.md
   - Benchmarks: benchmarks/index.md

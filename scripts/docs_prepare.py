@@ -17,14 +17,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / ".site_src"
-GITHUB = "https://github.com/AppsGanin/rospanel"
+GITHUB = "https://github.com/Shu1t3/rospanel-shu1t3"
 
 README_PAGES = {
     "README.md": "index.md",
-    "README-RU.md": "ru.md",
     "README-ZH.md": "zh.md",
     "README-AR.md": "ar.md",
     "README-FA.md": "fa.md",
+}
+
+GUIDES = {
+    "docs/MIGRATION.md": "migration.md",
+    "docs/MULTIHOP.md": "multihop.md",
+    "docs/TOR.md": "tor.md",
+    "CHANGELOG.md": "changelog.md",
 }
 
 # Repository files that must stay on GitHub: MkDocs has no page for them.
@@ -64,8 +70,11 @@ def site_path(target: str) -> str | None:
         return base + tail
     if base.startswith("../img/"):
         return "img/" + base[len("../img/") :] + tail
-    if base == "docs/api.md":
-        return "api.md" + tail
+    if base in GUIDES:
+        return GUIDES[base] + tail
+    if base == "README-RU.md":
+        # Older translations link to this name. The fork's README is Russian.
+        return "index.md" + tail
     if base == "docs/plugins/README.md":
         return f"plugins/index.md{tail}"
     if base == "docs/plugins/README-RU.md":
@@ -187,6 +196,9 @@ def url_depth(dst: Path) -> int:
 
 def write_page(src: Path, dst: Path, page_dir: str = "") -> None:
     text = src.read_text(encoding="utf-8")
+    if src.name in README_PAGES and src.parent == ROOT:
+        # The older language menus assume an English README at the root.
+        text = text.replace("[English](README.md) · ", "")
     text = rewrite_links(text, page_dir, src.parent.relative_to(ROOT).as_posix())
     # The READMEs open with a raw <div align="center">; without markdown="1"
     # Python-Markdown treats everything under it as raw HTML and the page shows
@@ -217,9 +229,8 @@ def main() -> None:
                 encoding="utf-8",
             )
 
-    # The release history is already Markdown and is the same file the panel's
-    # "What's new" dialog embeds; publish it instead of keeping a second copy.
-    write_page(ROOT / "CHANGELOG.md", OUT / "changelog.md")
+    for src_name, dst_name in GUIDES.items():
+        write_page(ROOT / src_name, OUT / dst_name)
     for src in sorted((ROOT / "docs" / "api").glob("*.md")):
         name = "index.md" if src.name == "README.md" else src.name
         write_page(src, OUT / "api" / name, page_dir="api")
