@@ -3,6 +3,7 @@ package sub
 import (
 	"fmt"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/extsub"
+	"github.com/Shu1t3/rospanel-shu1t3/internal/link"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
 	"strings"
 )
@@ -130,4 +131,31 @@ func uniqueLabel(seen map[string]int, name string) string {
 		return fmt.Sprintf("%s #%d", name, n)
 	}
 	return name
+}
+
+// Keep Tor a manual choice when ordinary endpoints exist. Match decorated
+// names, including the suffix uniqueLabel adds to duplicate node names.
+func automaticTags(u model.User, servers []Server, tags []string) ([]string, bool) {
+	tor := map[string]bool{}
+	for _, srv := range servers {
+		for _, in := range srv.Custom {
+			if in.Protocol == model.InbTor && srv.allowsInbound(in) {
+				tor[link.CustomLabelFor(in, u, srv.Set)] = true
+			}
+		}
+	}
+	if len(tor) == 0 {
+		return tags, false
+	}
+	var auto []string
+	for _, tag := range tags {
+		base, _, _ := strings.Cut(tag, " #")
+		if !tor[tag] && !tor[base] {
+			auto = append(auto, tag)
+		}
+	}
+	if len(auto) == 0 {
+		return tags, true
+	}
+	return auto, true
 }

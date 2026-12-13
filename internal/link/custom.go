@@ -25,17 +25,21 @@ func CustomLabelFor(in model.Inbound, u model.User, set *model.Settings) string 
 }
 
 func customLabel(in model.Inbound, u *model.User, set *model.Settings) string {
-	if set == nil {
-		return in.Name
+	name := in.Name
+	if set != nil {
+		name = set.DecorateName(name, u)
 	}
-	return set.DecorateName(in.Name, u)
+	if in.Protocol == model.InbTor {
+		return "🧅 " + strings.TrimPrefix(name, "🧅 ")
+	}
+	return name
 }
 
 // Custom builds the share link for one operator-defined inbound, or "" for a
 // protocol that has no link form. The three protocols each map to their own scheme
 // and credential: VLESS carries the UUID, Trojan and Hysteria2 the password.
 func Custom(u model.User, in model.Inbound, set *model.Settings) string {
-	switch in.Protocol {
+	switch in.WireProtocol() {
 	case model.InbVLESS:
 		return customVLESS(u, in, set)
 	case model.InbTrojan:

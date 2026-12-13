@@ -548,17 +548,7 @@ func (m *Manager) checkProxyPorts(p model.SystemProxy, set *model.Settings, cust
 func otherListenerPorts(set *model.Settings, custom []model.Inbound) model.ReservedPorts {
 	stripped := *set
 	stripped.ProxySocksPort, stripped.ProxyHTTPPort = 0, 0
-	r := reservedPorts(&stripped)
-	for _, in := range custom {
-		if in.Port > 0 {
-			if model.ProtoOf(in.Protocol) == "udp" {
-				r.HoldUDP(in.Port, in.Name)
-			} else {
-				r.HoldTCP(in.Port, in.Name)
-			}
-		}
-	}
-	return r
+	return withCustomPorts(reservedPorts(&stripped), custom)
 }
 
 // ApplyRouting persists the routing config plus the WARP/Opera on/off state in

@@ -256,7 +256,14 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 	// Operator-defined inbounds, each on its own port. They are generated last so a
 	// malformed one can only ever be an extra listener that fails to bind — it can't
 	// displace :443 or the REALITY lane.
+	var torTags []string
 	for _, in := range opts.Custom {
+		if in.Protocol == model.InbTor {
+			if !in.Enabled {
+				continue
+			}
+			torTags = append(torTags, in.Tag())
+		}
 		// A row this build cannot generate — one written by a newer panel and read
 		// after a downgrade, say. Skipped, not passed on: an inbound Xray cannot
 		// build makes it refuse the WHOLE config, so one unknown row would take every
@@ -446,6 +453,16 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 		inbounds = append(inbounds, innerInbound(TagMTProto, listen, port, laneClients(set.MTProtoEnabled, model.LaneMTProto, users, opts.allowsBuiltin), sniff))
 	}
 
+	if len(torTags) > 0 {
+		outbounds = append(outbounds, Outbound{Tag: "tor", Protocol: "socks", Settings: SocksOutboundSettings{
+			Servers: []SocksServer{{Address: "127.0.0.1", Port: model.TorSocksPort}},
+		}})
+		// Keep the global blocks ahead of these rules. IPIfNonMatch never
+		// reaches its DNS pass for these tags, even for an unsupported network.
+		hopRules = slices.Insert(hopRules, 0,
+			RouteRule{Type: "field", RuleTag: "tor-tcp", InboundTag: torTags, Network: "tcp", OutboundTag: "tor"},
+			RouteRule{Type: "field", RuleTag: "tor-deny", InboundTag: torTags, OutboundTag: "block"})
+	}
 	routing := compileRouting(expandGroups(rc, opts.Groups), order, warpActive, operaActive, active, unusable,
 		relayPlans, groupExpander(opts.Groups), opts.Bridges, scopes, append(reverseRules, hopRules...))
 	// Keep API dispatch first and scope the relay exception to its own listener.
@@ -469,10 +486,10 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 				StatsOutboundUplink: true, StatsOutboundDownlink: true,
 			},
 		},
-		DNS:       dns,
-		Inbounds:  inbounds,
-		Outbounds: outbounds,
-		Routing:   routing,
+		DNS:         dns,
+		Inbounds:    inbounds,
+		Outbounds:   outbounds,
+		Routing:     routing,
 		Observatory: observatory,
 	}, nil
 }
@@ -894,14 +911,14 @@ func customInbound(in model.Inbound, set *model.Settings, users []model.User,
 		Tag:      in.Tag(),
 		Listen:   "0.0.0.0",
 		Port:     in.Port,
-		Protocol: in.Protocol,
+		Protocol: in.WireProtocol(),
 		Sniffing: sniff,
 	}
 
 	// Only the users allowed this inbound get a credential in it — the access gate.
 	allowed := allowedUsers(users, func(u model.User) bool { return in.AllowsAccess(model.AccessOf(opts.Access, u.ID)) })
 
-	switch in.Protocol {
+	switch out.Protocol {
 	case model.InbVLESS:
 		dec := in.Opts.Decryption
 		if dec == "" {
@@ -1309,8 +1326,8 @@ func UserInbounds(set *model.Settings, custom []model.Inbound, users []model.Use
 		if len(allowed) == 0 {
 			continue
 		}
-		stub := Inbound{Tag: c.Tag(), Port: c.Port, Protocol: c.Protocol}
-		switch c.Protocol {
+		stub := Inbound{Tag: c.Tag(), Port: c.Port, Protocol: c.WireProtocol()}
+		switch stub.Protocol {
 		case model.InbVLESS:
 			stub.Settings = VLESSInboundSettings{Clients: customVLESSClients(c, allowed), Decryption: "none"}
 		case model.InbTrojan:

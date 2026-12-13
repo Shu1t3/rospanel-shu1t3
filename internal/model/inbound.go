@@ -19,7 +19,11 @@ import (
 // credential the user already has (VLESS → UUID, Trojan/Hysteria2 → Password), so
 // adding an inbound never needs a new per-user secret.
 const (
-	InbVLESS       = "vless"
+	InbVLESS = "vless"
+	// A distinct stored protocol makes older generators skip this listener
+	// instead of silently turning it into an ordinary VLESS inbound.
+	InbTor         = "vless-tor"
+	TorSocksPort   = 9050
 	InbTrojan      = "trojan"
 	InbHysteria    = "hysteria2"
 	InbShadowsocks = "shadowsocks"
@@ -491,7 +495,7 @@ func CanonicalProtocol(p string) string {
 }
 
 // InboundProtocols lists the offered protocols, in UI order.
-var InboundProtocols = []string{InbVLESS, InbTrojan, InbHysteria, InbShadowsocks, InbTurnVK, InbWireGuard}
+var InboundProtocols = []string{InbVLESS, InbTrojan, InbHysteria, InbShadowsocks, InbTurnVK, InbWireGuard, InbTor}
 
 // KnownInboundProtocol reports whether this build can generate a protocol: true for
 // every entry of InboundProtocols.
@@ -512,6 +516,8 @@ func IsWireGuard(protocol string) bool { return protocol == InbTurnVK || protoco
 // either — TrShadowsocks stands in so the stored value is never empty.
 func InboundTransports(protocol string) []string {
 	switch protocol {
+	case InbTor:
+		return []string{TrTCP}
 	case InbVLESS, InbTrojan:
 		return []string{TrTCP, TrWS, TrXHTTP, TrGRPC, TrHTTPUpgrade}
 	case InbHysteria:
@@ -535,6 +541,9 @@ func InboundTransports(protocol string) []string {
 // is plausibly terminating TLS in front — on raw TCP it would just be a plaintext
 // proxy on a public port.
 func InboundSecurities(protocol, transport string) []string {
+	if protocol == InbTor {
+		return []string{SecReality}
+	}
 	if protocol == InbHysteria {
 		return []string{SecTLS}
 	}
@@ -662,9 +671,20 @@ func (in Inbound) AllowsAccess(access Access) bool {
 	return access.AllowsInbound(in.ID)
 }
 
-// VLESSUUID scopes a multi-hop profile's credential to its listener. If its
+// WireProtocol is the protocol understood by Xray and subscription clients.
+func (in Inbound) WireProtocol() string {
+	if in.Protocol == InbTor {
+		return InbVLESS
+	}
+	return in.Protocol
+}
+
+// VLESSUUID scopes a Tor or multi-hop profile's credential to its listener. If its
 // port is reused for a regular inbound, cached profiles cannot connect there.
 func (in Inbound) VLESSUUID(userUUID string) string {
+	if in.Protocol == InbTor {
+		return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "rospanel/tor/%d/%s", in.ID, userUUID)).String()
+	}
 	if in.Opts.MultiHop == nil {
 		return userUUID
 	}
@@ -812,7 +832,7 @@ func (in *Inbound) Normalize() {
 	}
 	// Vision is a raw-TCP flow. Anywhere else it is silently wrong, so it is set here
 	// rather than trusted from the request.
-	if in.Protocol == InbVLESS && o.Transport == TrTCP {
+	if in.WireProtocol() == InbVLESS && o.Transport == TrTCP {
 		o.Flow = VisionFlowName
 	} else {
 		o.Flow = ""
@@ -1158,7 +1178,7 @@ func SupportsClash(protocol, transport string) bool {
 		return false // a WireGuard config file (plus a TURN client), not a proxy entry
 	case InbHysteria, InbShadowsocks:
 		return true
-	case InbVLESS:
+	case InbVLESS, InbTor:
 		return transport == TrTCP || transport == TrWS || transport == TrGRPC || transport == TrXHTTP
 	case InbTrojan:
 		return transport == TrTCP || transport == TrWS || transport == TrGRPC
@@ -1173,7 +1193,7 @@ func SupportsSingBox(protocol, transport string) bool {
 		return false // as in SupportsClash
 	case InbHysteria, InbShadowsocks:
 		return true
-	case InbVLESS, InbTrojan:
+	case InbVLESS, InbTor, InbTrojan:
 		return transport == TrTCP || transport == TrWS || transport == TrGRPC || transport == TrHTTPUpgrade
 	}
 	return false
@@ -1300,6 +1320,15 @@ func ValidateInboundSet(list []Inbound, reserved ReservedPorts, takenNames []str
 		from, to int
 	}
 	var hops []hopRange
+	for _, in := range list {
+		if in.Enabled && in.Protocol == InbTor {
+			if who, taken := reserved.OnTCP(TorSocksPort); taken {
+				return fieldErr("err.portTakenBy", "порт {{port}} уже занят ({{who}}) — выберите другой", map[string]any{"port": TorSocksPort, "who": who})
+			}
+			ports["tcp"][TorSocksPort] = "Tor SOCKS5"
+			break
+		}
+	}
 
 	for i := range list {
 		in := &list[i]

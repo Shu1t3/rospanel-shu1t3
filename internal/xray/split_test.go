@@ -27,6 +27,8 @@ func splitFixture() (*model.Settings, []model.Inbound) {
 	for i, protocol := range model.InboundProtocols {
 		in := model.Inbound{ID: int64(10 + i), Enabled: true, Name: protocol, Protocol: protocol, Port: 9000 + i}
 		switch protocol {
+		case model.InbTor:
+			in.Opts = model.InboundOpts{Transport: model.TrTCP, Security: model.SecReality, RealityDest: "www.example.com", RealityShortID: "aa", RealityPrivateKey: "priv"}
 		case model.InbVLESS:
 			in.Opts = model.InboundOpts{Transport: model.TrTCP, Security: model.SecTLS}
 		case model.InbTrojan:

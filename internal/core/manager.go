@@ -79,6 +79,7 @@ const (
 
 // Manager is the application service layer.
 type Manager struct {
+	tor         torFleet
 	store       *store.Store
 	sup         *xray.Supervisor
 	opts        xray.Options

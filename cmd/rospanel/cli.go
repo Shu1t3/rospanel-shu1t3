@@ -41,6 +41,7 @@ Commands:
   restart            Restart the service (systemctl restart).
   status             Show the service status (systemctl status).
   update [-y]        Update to the latest GitHub release and restart.
+  tor install        Install, start and check the local Tor client (root, Debian/Ubuntu).
   node <sub>         Node mode: install --join '<url>', run, set-panel, status,
                      uninstall (see rospanel node help).
   candidate          Run in passive candidate mode for master node migration.

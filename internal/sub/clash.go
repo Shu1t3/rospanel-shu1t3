@@ -183,8 +183,8 @@ func clashCustom(u model.User, in model.Inbound, set *model.Settings, sv string)
 	var b strings.Builder
 	host, port := in.ClientEndpoint(set.Host)
 	fmt.Fprintf(&b, "  - {name: %q, type: %s, server: %q, port: %d",
-		n, in.Protocol, host, port)
-	if in.Protocol == model.InbVLESS {
+		n, in.WireProtocol(), host, port)
+	if in.WireProtocol() == model.InbVLESS {
 		fmt.Fprintf(&b, ", uuid: %q", in.VLESSUUID(u.UUID))
 		if o.Flow != "" {
 			fmt.Fprintf(&b, ", flow: %s", o.Flow)
@@ -317,24 +317,39 @@ func ClashYAMLRule(u model.User, servers []Server, userAgent string, o Overrides
 	return clashYAML(u, servers, o.clash(clashCapsFor(userAgent)))
 }
 
+func quoteNames(names []string) []string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = fmt.Sprintf("%q", n)
+	}
+	return quoted
+}
+
 func clashYAML(u model.User, servers []Server, caps clashCaps) string {
 	if len(servers) == 0 {
 		return ""
 	}
 	local := servers[0].Set
 	proxies := clashProxiesAll(u, servers, caps)
+	names := make([]string, len(proxies))
+	for i, p := range proxies {
+		names[i] = p.name
+	}
+	candidates, hasTor := automaticTags(u, servers, names)
 	var b strings.Builder
 	// Encrypted DNS (DoH) to defeat DNS poisoning/blocking on plaintext UDP/53.
 	b.WriteString("dns:\n" +
 		"  enable: true\n" +
 		"  enhanced-mode: fake-ip\n" +
 		"  nameserver: [\"https://1.1.1.1/dns-query\", \"https://dns.google/dns-query\"]\n")
+	if hasTor {
+		b.WriteString("  respect-rules: true\n  proxy-server-nameserver: [\"https://1.1.1.1/dns-query\"]\n")
+	}
 	b.WriteString("proxies:\n")
-	quoted := make([]string, len(proxies))
-	for i, p := range proxies {
+	quoted := quoteNames(names)
+	for _, p := range proxies {
 		b.WriteString(p.line)
 		b.WriteByte('\n')
-		quoted[i] = fmt.Sprintf("%q", p.name)
 	}
 	group := clashGroupName(u, local)
 	// A user whose groups grant nothing has no proxies at all. A select group with no
@@ -358,7 +373,7 @@ func clashYAML(u model.User, servers []Server, caps clashCaps) string {
 			group, strings.Join(members, ", "))
 		fmt.Fprintf(&b,
 			"  - {name: %q, type: url-test, url: %q, interval: 300, tolerance: 50, proxies: [%s]}\n",
-			auto, clashHealthURL, strings.Join(quoted, ", "))
+			auto, clashHealthURL, strings.Join(quoteNames(candidates), ", "))
 	} else {
 		fmt.Fprintf(&b,
 			"proxy-groups:\n  - {name: %q, type: select, proxies: [%s]}\n",

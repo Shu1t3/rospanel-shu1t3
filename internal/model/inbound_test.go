@@ -471,3 +471,29 @@ func TestValidateInboundSetSeparatesTCPFromUDP(t *testing.T) {
 		t.Errorf("TCP and UDP listeners on the same number were rejected: %v", err)
 	}
 }
+
+func TestTorInboundConstraints(t *testing.T) {
+	in := Inbound{ID: 3, Name: "Tor", Enabled: true, Protocol: InbTor, Port: 19443, Opts: InboundOpts{Transport: TrTCP, Security: SecReality, RealityDest: "www.example.com"}}
+	in.Normalize()
+	validate := func(in Inbound, r ReservedPorts) error { return ValidateInboundSet([]Inbound{in}, r, nil) }
+	r := NewReservedPorts()
+	if err := validate(in, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Inbound){
+		func(v *Inbound) { v.Opts.Transport = TrWS },
+		func(v *Inbound) { v.Opts.Security = SecTLS },
+		func(v *Inbound) { v.Opts.MultiHop = &MultiHop{} },
+		func(v *Inbound) { v.Port = 9050 },
+	} {
+		v := in
+		change(&v)
+		if validate(v, r) == nil {
+			t.Fatalf("accepted: %+v", v)
+		}
+	}
+	r.HoldTCP(9050, "proxy")
+	if validate(in, r) == nil {
+		t.Fatal("SOCKS conflict allowed")
+	}
+}

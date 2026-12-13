@@ -103,6 +103,7 @@ func (m *Manager) IngestNodeSync(n *model.Node, req nodeapi.SyncRequest) (*nodea
 	// Answers to any port probes an operator is waiting on before saving a custom
 	// inbound on this node. Delivered early: the waiter has a short deadline, and
 	// nothing below this line can change the answer.
+	m.tor.report(n.ID, req.TorState, req.TorAck)
 	m.RecordNodeProbeResults(n.ID, req.ProbeResults)
 	m.RecordNodeConfigCheck(n.ID, req.ConfigCheck)
 	if len(req.Logs) > 0 {

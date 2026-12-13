@@ -131,6 +131,8 @@ func slotOf(in Inbound, custom map[string]*model.Inbound) (nodeapi.UserSlot, boo
 			return s, false
 		}
 		switch c.Protocol {
+		case model.InbTor:
+			s = nodeapi.UserSlot{Kind: "vless", Flow: c.Opts.Flow, TorInboundID: c.ID}
 		case model.InbVLESS:
 			s = nodeapi.UserSlot{Kind: "vless", Flow: c.Opts.Flow}
 		case model.InbTrojan:
@@ -257,6 +259,9 @@ func slotEntry(s nodeapi.UserSlot, id int64, c slotCreds) any {
 	email := model.UserEmail(id)
 	switch s.Kind {
 	case "vless":
+		if s.TorInboundID != 0 {
+			c.uuid = (model.Inbound{Protocol: model.InbTor, ID: s.TorInboundID}).VLESSUUID(c.uuid)
+		}
 		return VLESSClient{ID: c.uuid, Flow: s.Flow, Email: email}
 	case "trojan":
 		return TrojanClient{Password: c.password, Email: email}

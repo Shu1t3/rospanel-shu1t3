@@ -61,6 +61,7 @@ func TestREADMEsNameEveryCustomInboundProtocol(t *testing.T) {
 	// The names the READMEs use, which are not the ids the model stores.
 	display := map[string]string{
 		model.InbVLESS:       "VLESS",
+		model.InbTor:         "Tor",
 		model.InbTrojan:      "Trojan",
 		model.InbHysteria:    "Hysteria2",
 		model.InbShadowsocks: "Shadowsocks-2022",

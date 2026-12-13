@@ -125,9 +125,9 @@ func singboxCustom(u model.User, in model.Inbound, set *model.Settings) (map[str
 
 	host, port := in.ClientEndpoint(set.Host)
 	out := map[string]any{
-		"type": in.Protocol, "tag": tag, "server": host, "server_port": port,
+		"type": in.WireProtocol(), "tag": tag, "server": host, "server_port": port,
 	}
-	if in.Protocol == model.InbVLESS {
+	if in.WireProtocol() == model.InbVLESS {
 		out["uuid"] = in.VLESSUUID(u.UUID)
 		if o.Flow != "" {
 			out["flow"] = o.Flow
@@ -213,9 +213,16 @@ func singboxJSON(u model.User, servers []Server, caps SingBoxCaps) string {
 		}
 		return string(out)
 	}
+	candidates, hasTor := automaticTags(u, servers, tags)
+	selector := map[string]any{"type": "selector", "tag": group, "outbounds": append([]string{"auto"}, tags...), "default": "auto"}
+	addresses := []string{"172.19.0.1/30"}
+	if hasTor {
+		selector["interrupt_exist_connections"] = true
+		addresses = append(addresses, "fdfe:dcba:9876::1/126")
+	}
 	outbounds := []any{
-		map[string]any{"type": "selector", "tag": group, "outbounds": append([]string{"auto"}, tags...), "default": "auto"},
-		map[string]any{"type": "urltest", "tag": "auto", "outbounds": tags,
+		selector,
+		map[string]any{"type": "urltest", "tag": "auto", "outbounds": candidates,
 			"url": "https://www.gstatic.com/generate_204", "interval": "5m"},
 	}
 	outbounds = append(outbounds, proxies...)
@@ -278,7 +285,7 @@ func singboxJSON(u model.User, servers []Server, caps SingBoxCaps) string {
 		"inbounds": []any{
 			map[string]any{
 				"type": "tun", "tag": "tun-in",
-				"address":      []string{"172.19.0.1/30"},
+				"address":      addresses,
 				"auto_route":   true,
 				"strict_route": true,
 				"stack":        "system",

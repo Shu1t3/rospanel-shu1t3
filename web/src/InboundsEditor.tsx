@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -6,6 +6,9 @@ import {
   createInbound,
   deleteInbound,
   getInboundCatalog,
+  getTorStatus,
+  installTor,
+  type TorStatus,
   listInbounds,
   regenInboundReality,
   updateInbound,
@@ -50,11 +53,13 @@ import {
   TagsInput,
   Textarea,
   TextInput,
+  useConfirm,
 } from "./ui";
 
 // Labels for the wire values, so the UI never shows a bare protocol slug.
 const PROTOCOL_LABELS: Record<string, string> = {
   vless: "VLESS",
+  "vless-tor": "VLESS → Tor",
   trojan: "Trojan",
   hysteria2: "Hysteria2",
   shadowsocks: "Shadowsocks",
@@ -181,6 +186,79 @@ function num(v: string): number {
 const netOf = (protocol: string) =>
   protocol === "hysteria2" || protocol === "turn-vk" ? "udp" : "tcp";
 
+function TorControls({ serverId, name }: { serverId: number; name: string }) {
+  const { t } = useTranslation();
+  const { confirm, confirmNode } = useConfirm();
+  const [status, setStatus] = useState<TorStatus>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const state = status?.state;
+  const refresh = useCallback(async () => {
+    setBusy(true);
+    try {
+      setStatus(await getTorStatus(serverId));
+      setError("");
+    } catch (e) {
+      setError(errMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [serverId]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (busy || (state !== "pending" && state !== "installing" && state !== "running")) return;
+    const timer = window.setTimeout(refresh, state === "running" ? 15000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [busy, refresh, state]);
+
+  const action = t(state === "running" ? "inb.torVerify" : "inb.torInstall");
+  const install = async () => {
+    setBusy(true);
+    try {
+      const confirmed = await confirm({
+        title: action,
+        body: t("inb.torConfirm", { name }),
+        confirmLabel: action,
+      });
+      if (confirmed) setStatus(await installTor(serverId));
+    } catch (e) {
+      notifyError(errMessage(e));
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-xs text-ink-muted">{t("inb.torHint")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span role="status" className={cn("flex-1 text-sm", (error || state === "failed") && "text-danger")}>
+          {error || (state ? t(`inb.torStatus.${state}`) : t("common.loading"))}
+        </span>
+        <Button size="sm" variant="light" color="gray" disabled={busy} onClick={refresh}>
+          {t("common.refresh")}
+        </Button>
+        {!error && (state === "absent" || state === "stopped" || state === "failed" || state === "running") && (
+          <Button size="sm" disabled={busy} onClick={install}>{action}</Button>
+        )}
+      </div>
+      {status?.install_command && (
+        <details
+          className="text-sm"
+          open={["failed", "unsupported", "offline", "unknown"].includes(status.state)}
+        >
+          <summary className="cursor-pointer">{t("inb.torManual")}</summary>
+          <p className="my-2 text-xs text-ink-muted">{t("inb.torManualHint", { name })}</p>
+          <Code block copy className="max-h-48 overflow-y-auto">{status.install_command}</Code>
+        </details>
+      )}
+      {confirmNode}
+    </div>
+  );
+}
+
 // InboundsEditor is the per-server list of custom inbounds: the operator-defined
 // listeners that sit beside the three built-in lanes. serverId is 0 for the master
 // and the node id otherwise — an inbound belongs to exactly one machine.
@@ -199,6 +277,7 @@ export function InboundsEditor({
   peers?: NodeView[];
 }) {
   const { t } = useTranslation();
+  const canManage = useCan("servers.manage");
   const [list, setList] = useState<Inbound[] | null>(null);
   const [catalog, setCatalog] = useState<InboundCatalog | null>(null);
   const [editing, setEditing] = useState<{ id: number; v: InboundInput } | null>(null);
@@ -281,6 +360,9 @@ export function InboundsEditor({
   if (!list || !catalog) return <CenterLoader />;
 
   const full = list.length >= catalog.max;
+  const torControls = canManage && (
+    <TorControls key={serverId} serverId={serverId} name={peers?.find((p) => p.id === serverId)?.name || `#${serverId}`} />
+  );
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -306,6 +388,10 @@ export function InboundsEditor({
       >
         {list.length === 0 && <SettingRow hint={t("inb.empty")} />}
       </Section>
+
+      {torControls && editing?.v.protocol !== "vless-tor" && list.some((v) => v.protocol === "vless-tor") && (
+        <Section title="Tor">{torControls}</Section>
+      )}
 
       {list.map((v) => (
         <InboundRow
@@ -339,6 +425,7 @@ export function InboundsEditor({
         {editing && (
           <InboundForm
             v={editing.v}
+            torControls={torControls}
             catalog={catalog}
             onChange={(v) => setEditing({ ...editing, v })}
             onCancel={() => setEditing(null)}
@@ -1132,6 +1219,7 @@ function LongRow({ label, value }: { label: string; value: string }) {
 // offer a combination the validator would reject.
 function InboundForm({
   v,
+  torControls,
   catalog,
   onChange,
   onCancel,
@@ -1139,6 +1227,7 @@ function InboundForm({
   busy,
 }: {
   v: InboundInput;
+  torControls: ReactNode;
   catalog: InboundCatalog;
   onChange: (v: InboundInput) => void;
   onCancel: () => void;
@@ -1164,6 +1253,7 @@ function InboundForm({
     onChange({
       ...v,
       protocol: p,
+      ...(p === "vless-tor" && { enc_mode: "", cdn_host: "", cdn_port: 0, pin_cert: false }),
       transport: first?.transport ?? "",
       security: first?.securities[0] ?? "tls",
       // vk-turn-proxy's own default port, so the command users copy from its README
@@ -1225,6 +1315,8 @@ function InboundForm({
           onChange={(x) => set("port", num(x))}
         />
       </div>
+
+      {v.protocol === "vless-tor" && torControls}
 
       {!fixedTransport && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

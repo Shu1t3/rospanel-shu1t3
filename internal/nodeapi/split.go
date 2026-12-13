@@ -32,7 +32,8 @@ import (
 // 2: WireGuard inbounds (a "wireguard" slot, and WGKey/WGAddr on the row), and the
 // addresses banned by hand in Blocked.Banned.
 // 3: UserSlot.Fixed, the cascade bridges' service entries on an exit's lanes.
-const DeltaRev = 3
+// 4: Tor listeners derive a distinct VLESS credential from the inbound ID.
+const DeltaRev = 4
 
 // SplitState is a node's whole desired state in parts. Skeleton, every row and Blocked
 // are sent as the panel encoded them, and the agent keeps them as received: they are
@@ -76,10 +77,11 @@ type Skeleton struct {
 // UserSlot is one user list in the skeleton's config: which inbound holds it and how a
 // user's entry in it is written.
 type UserSlot struct {
-	Inbound int    `json:"inbound"` // index into the config's inbounds
-	Kind    string `json:"kind"`    // the inbound's Xray protocol: vless, trojan, hysteria, shadowsocks, wireguard
-	Flow    string `json:"flow,omitempty"`
-	Method  string `json:"method,omitempty"` // shadowsocks
+	TorInboundID int64  `json:"tor_inbound_id,omitempty"`
+	Inbound      int    `json:"inbound"` // index into the config's inbounds
+	Kind         string `json:"kind"`    // the inbound's Xray protocol: vless, trojan, hysteria, shadowsocks, wireguard
+	Flow         string `json:"flow,omitempty"`
+	Method       string `json:"method,omitempty"` // shadowsocks
 	// Locked is the entry a Shadowsocks list holds when nobody may use the inbound —
 	// never an empty list, which Xray would read as a single-user server open to its
 	// shared key (see xray.customShadowsocksClients).

@@ -167,6 +167,9 @@ func mtprotoHeldOn(set *model.Settings, custom []model.Inbound) model.ReservedPo
 // withCustomPorts adds the custom inbounds' ports to r.
 func withCustomPorts(r model.ReservedPorts, custom []model.Inbound) model.ReservedPorts {
 	for _, in := range custom {
+		if in.Enabled && in.Protocol == model.InbTor {
+			r.HoldTCP(model.TorSocksPort, "Tor SOCKS5")
+		}
 		if in.Port > 0 {
 			if model.ProtoOf(in.Protocol) == "udp" {
 				r.HoldUDP(in.Port, in.Name)

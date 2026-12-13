@@ -23,6 +23,7 @@ import (
 	"github.com/Shu1t3/rospanel-shu1t3/internal/logbuf"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/store"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/version"
+	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
 
 func main() {
@@ -33,6 +34,13 @@ func main() {
 	// data directory to log into (see runPlugin).
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		runPlugin(os.Args[2:])
+		return
+	}
+
+	if len(os.Args) == 3 && os.Args[1] == "tor" && os.Args[2] == "install" {
+		if err := torinstaller.InstallCLI(); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 

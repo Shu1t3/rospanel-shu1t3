@@ -698,6 +698,8 @@ func (rt *Router) panelMux() http.Handler {
 	canServersManage("POST /api/multi-hop", rt.createMultiHopProfile)
 	canServersManage("POST /api/multi-hop/{id}", withID(rt.updateMultiHopProfile))
 	canServersManage("DELETE /api/multi-hop/{id}", withID(rt.deleteMultiHopProfile))
+	canServersView("GET /api/servers/{id}/tor", withID(rt.serverTor))
+	canServersManage("POST /api/servers/{id}/tor", withID(rt.serverTor))
 	canServersView("GET /api/inbounds/catalog", rt.inboundCatalog)
 	canServersView("GET /api/servers/{id}/inbounds", withID(rt.serverInbounds))
 	canServersManage("POST /api/servers/{id}/inbounds", withID(rt.createServerInbound))

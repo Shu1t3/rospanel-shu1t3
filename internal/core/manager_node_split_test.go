@@ -579,3 +579,34 @@ func TestNodeConfigHealthAsksLikeASync(t *testing.T) {
 		t.Errorf("after taking the change: %s", c.DetailKey)
 	}
 }
+
+func TestTorNodeSync(t *testing.T) {
+	m := nodeTestManager(t)
+	node := splitTestNode(t, m)
+	in := model.Inbound{ServerID: node.id, Enabled: true, Name: "Tor", Protocol: model.InbTor, Port: 19443,
+		Opts: model.InboundOpts{Security: model.SecReality, Transport: model.TrTCP, RealityDest: "www.example.com", RealityPrivateKey: "priv", RealityShortID: "abcd"}}
+	in.Normalize()
+	saved, err := m.store.CreateInbound(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.expect("Tor enabled", "split")
+	user, err := m.store.CreateUser("tor-user", "11111111-1111-4111-8111-111111111111", "pw", "tok", 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.expect("Tor user", "delta")
+	current, err := nodestate.Assemble(node.parts)
+	if err != nil || len(node.parts.Rows) != 1 || !bytes.Contains(current.XrayConfig, []byte(saved.VLESSUUID(user.UUID))) || !bytes.Contains(current.XrayConfig, []byte("tor-deny")) {
+		t.Fatalf("missing Tor credential, rule or duplicate user: %v", err)
+	}
+	saved.Enabled = false
+	if err = m.store.UpdateInbound(*saved); err != nil {
+		t.Fatal(err)
+	}
+	node.expect("Tor disabled", "split")
+	current, err = nodestate.Assemble(node.parts)
+	if err != nil || bytes.Contains(current.XrayConfig, []byte("tor-deny")) || !bytes.Contains(current.XrayConfig, []byte(user.UUID)) {
+		t.Fatalf("wrong config after disabling Tor: %v", err)
+	}
+}

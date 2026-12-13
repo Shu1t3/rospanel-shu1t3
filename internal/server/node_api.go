@@ -280,6 +280,7 @@ func (rt *Router) writeNodeSync(w http.ResponseWriter, r *http.Request, nodeID, 
 		// arrives or the waiter gives up, so a probe that misses one round trip is
 		// simply asked again on the next.
 		resp.ProbePorts = rt.mgr.NodeProbePorts(nodeID)
+		resp.TorInstall = rt.mgr.NodeTorInstall(nodeID)
 		// A candidate config an operator is waiting on a verdict for. Like the probes
 		// it is not "taken": it stays pending until answered or abandoned, so missing
 		// one round trip only means asking again on the next.

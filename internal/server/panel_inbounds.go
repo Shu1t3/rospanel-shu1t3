@@ -8,11 +8,23 @@ import (
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/core"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
+	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
 
 // Custom-inbound endpoints. Every route is keyed by SERVER id (0 = the master, a
 // node id otherwise), because an inbound belongs to exactly one machine — its port,
 // its REALITY identity and its hop range are all facts about that box.
+
+// serverTor only accepts the server ID. The target runs its bundled installer.
+func (rt *Router) serverTor(w http.ResponseWriter, r *http.Request, serverID int64) {
+	state, err := rt.mgr.TorClient(serverID, r.Method == http.MethodPost)
+	if err != nil {
+		writeManagerErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"state": state, "install_command": torinstaller.ManualCommand(state)})
+}
 
 // serverInbounds lists one server's custom inbounds.
 func (rt *Router) serverInbounds(w http.ResponseWriter, _ *http.Request, serverID int64) {

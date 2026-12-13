@@ -76,6 +76,8 @@ type JoinResponse struct {
 // SyncRequest is the body of every long-poll. The node states what it currently
 // has applied (config_hash) and reports its health + accumulated traffic deltas.
 type SyncRequest struct {
+	TorState          string   `json:"tor_state,omitempty"`
+	TorAck            string   `json:"tor_ack,omitempty"` // last accepted installation request ID
 	ReverseChainGuard bool     `json:"reverse_chain_guard,omitempty"`
 	MultiHopApplied   []string `json:"multi_hop_applied,omitempty"`
 	// ConfigHash is the hash of the state the node has applied: NodeState.Hash, or for
@@ -443,9 +445,10 @@ type SiteSample struct {
 // the node has (Changed=true), otherwise held up to HoldSec and returned with
 // Changed=false so the node loops again.
 type SyncResponse struct {
-	Changed   bool       `json:"changed"`
-	AckReport int64      `json:"ack_report"` // highest ReportID the panel has ingested
-	State     *NodeState `json:"state,omitempty"`
+	TorInstall string     `json:"tor_install,omitempty"` // opaque request ID only, never a command line
+	Changed    bool       `json:"changed"`
+	AckReport  int64      `json:"ack_report"` // highest ReportID the panel has ingested
+	State      *NodeState `json:"state,omitempty"`
 	// Split and Delta are the state for an agent that speaks DeltaRev: all of it, or
 	// what changed since the state it holds. At most one of State, Split and Delta is
 	// set, and Changed is true with any of them.

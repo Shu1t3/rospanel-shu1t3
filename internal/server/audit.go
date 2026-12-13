@@ -236,6 +236,8 @@ var auditActions = map[string]auditRoute{
 	"POST /api/happ/nodes/{id}/enabled":            set("happNodeToggled"),
 	"DELETE /api/happ/nodes/{id}":                  set("happNodeDeleted"),
 
+	"POST /api/servers/{id}/tor": set("torInstall"),
+
 	// Custom inbounds. Each of these opens, changes or closes a public listener on a
 	// server, so all four are recorded.
 	"POST /api/servers/{id}/inbounds":       set("inboundAdded"),

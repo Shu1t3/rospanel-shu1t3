@@ -166,17 +166,7 @@ func clearOf(held model.ReservedPorts, transport string, port int) int {
 func mieruHeldOn(set *model.Settings, custom []model.Inbound) model.ReservedPorts {
 	other := *set
 	other.MieruEnabled = false
-	r := reservedPorts(&other)
-	for _, in := range custom {
-		if in.Port > 0 {
-			if model.ProtoOf(in.Protocol) == "udp" {
-				r.HoldUDP(in.Port, in.Name)
-			} else {
-				r.HoldTCP(in.Port, in.Name)
-			}
-		}
-	}
-	return r
+	return withCustomPorts(reservedPorts(&other), custom)
 }
 
 // withConnPorts is s with the ports and switches a connections save is about to put in

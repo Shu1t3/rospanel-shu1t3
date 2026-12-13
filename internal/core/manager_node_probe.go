@@ -132,10 +132,10 @@ func (m *Manager) NodeProbePorts(nodeID int64) []nodeapi.PortProbe {
 	return m.probes.wanted(nodeID)
 }
 
-// NodeHasFreshWork reports whether this node has an unsent probe or config check
+// NodeHasFreshWork reports whether this node has an unsent command, probe or config check
 // waiting — the signal the sync handler uses to answer at once instead of holding.
 func (m *Manager) NodeHasFreshWork(nodeID int64) bool {
-	return (m.probes != nil && m.probes.hasFresh(nodeID)) ||
+	return m.tor.command(nodeID, false) != "" || (m.probes != nil && m.probes.hasFresh(nodeID)) ||
 		(m.checks != nil && m.checks.hasFresh(nodeID))
 }
 

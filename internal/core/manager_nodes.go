@@ -413,6 +413,9 @@ func (m *Manager) ApplyNodeConnections(id int64, u ConnectionsUpdate) error {
 			if !in.Enabled || model.ProtoOf(in.Protocol) != "tcp" {
 				continue
 			}
+			if in.Enabled && in.Protocol == model.InbTor && (u.Protocols["reality"] && u.RealityPort == model.TorSocksPort || (u.Protocols["vless"] || naiveOn) && vlessPort == model.TorSocksPort) {
+				return invalidCode("err.tcpPortTaken", "TCP-порт {{port}} уже занят — выберите другой", map[string]any{"port": model.TorSocksPort})
+			}
 			if (u.Protocols["vless"] || naiveOn) && in.Port == vlessPort {
 				return invalidCode("err.portTakenByInbound", "порт {{port}} уже занят подключением «{{who}}»", map[string]any{"port": in.Port, "who": in.Name})
 			}
@@ -614,6 +617,9 @@ func (m *Manager) SetNodeEnabled(id int64, enabled bool) error {
 		}
 		return err
 	}
+	if !enabled {
+		m.tor.forget(id)
+	}
 	// Resolve (on enable) or drop (on disable) this node's lane proxies in the
 	// background: a node enabled after boot was skipped by seedNodeProxies, so without
 	// this its lanes would egress direct until the next cadence tick (or forever when
@@ -663,6 +669,7 @@ func (m *Manager) DeleteNode(id int64) error {
 			logErr("groups: inbound grant cleanup after node delete failed", "inbound", in.ID, "err", err)
 		}
 	}
+	m.tor.forget(id)
 	m.nodes.dropWaiter(id)
 	m.served.forget(id)
 	if slices.ContainsFunc(inbounds, func(in model.Inbound) bool { return in.Opts.MultiHop != nil }) {
