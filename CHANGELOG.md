@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.13.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.1...v5.13.0) (2026-12-13)
+
+
+### Features
+
+* **xray:** add optional per-server Tor profiles and panel installation ([d14b8de](https://github.com/Shu1t3/rospanel-shu1t3/commit/d14b8dea5c8de6d1f0a12ad207343b2f3ad3673f))
+
+
+### Bug Fixes
+
+* **build:** use Go 1.27.5 and patched x/net for release builds ([e3699cb](https://github.com/Shu1t3/rospanel-shu1t3/commit/e3699cbd7e9b18676e36d9ad4d18e7325f08b1ca))
+
 ## [5.12.1](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.12.0...v5.12.1) (2026-11-23)
 
 
