@@ -180,6 +180,7 @@ func withConnPorts(s model.Settings, u ConnectionsUpdate, awgPort int) *model.Se
 	}
 	s.VLESSEnabled = on("vless", s.VLESSEnabled)
 	s.NaiveEnabled = on("naive", s.NaiveEnabled)
+	s.XHTTPEnabled = on("xhttp", s.XHTTPEnabled)
 	s.RealityEnabled, s.RealityPort = on("reality", s.RealityEnabled), u.RealityPort
 	s.HysteriaEnabled, s.HysteriaPort, s.HopStart, s.HopEnd = on("hysteria2", s.HysteriaEnabled), u.HysteriaPort, u.HopStart, u.HopEnd
 	s.AWGEnabled, s.AWGPort = on("awg", s.AWGEnabled), awgPort

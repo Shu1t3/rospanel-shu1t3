@@ -161,3 +161,18 @@ func TestApplyNodeConnectionsRejectsCollisionWithCustomInbound(t *testing.T) {
 		t.Fatalf("expected ApplyNodeConnections to succeed for non-conflicting port, got %v", err)
 	}
 }
+
+func TestReservedPortsNodeXHTTPWithoutVision(t *testing.T) {
+	set := model.Settings{ServerID: 2, VLESSPort: 443, XHTTPEnabled: true, XHTTPPath: "/xhttp"}
+	if who, held := reservedPorts(&set).OnTCP(443); !held || who != "VLESS-XHTTP-TLS" {
+		t.Fatal("missing XHTTP TLS port reservation")
+	}
+	off := withConnPorts(set, ConnectionsUpdate{Protocols: map[string]bool{"xhttp": false}}, 0)
+	if _, held := reservedPorts(off).OnTCP(443); held {
+		t.Fatal("disabled XHTTP still holds port")
+	}
+	set.XHTTPPath = ""
+	if _, held := reservedPorts(&set).OnTCP(443); held {
+		t.Fatal("missing path should not reserve port")
+	}
+}

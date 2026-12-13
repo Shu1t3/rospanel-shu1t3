@@ -145,6 +145,8 @@ func reservedPorts(set *model.Settings) model.ReservedPorts {
 	r := model.NewReservedPorts()
 	if set.VLESSEnabled || set.NaiveEnabled || set.ServerID == model.LocalNodeID || (set.RealityEnabled && set.RealityShared()) {
 		r.HoldTCP(set.VLESSPort, "VLESS-Vision")
+	} else if set.XHTTPOn() {
+		r.HoldTCP(set.VLESSPort, "VLESS-XHTTP-TLS")
 	}
 	if set.RealityEnabled && !set.RealityShared() {
 		// A lane sharing the TCP-TLS lane's port holds nothing of its own there: the
@@ -795,7 +797,7 @@ func (m *Manager) isNodeXrayPort(nodeID int64, network string, port int) bool {
 	if vlessPort == 0 {
 		vlessPort = 443
 	}
-	if network == "tcp" && ((set.VLESSEnabled && port == vlessPort) || (set.RealityEnabled && set.RealityPort > 0 && port == set.RealityPort)) {
+	if network == "tcp" && (((set.VLESSEnabled || set.NaiveEnabled || set.XHTTPOn()) && port == vlessPort) || (set.RealityEnabled && set.RealityPort > 0 && port == set.RealityPort)) {
 		return true
 	}
 	if network == "udp" && port == set.HysteriaPort {

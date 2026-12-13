@@ -232,7 +232,9 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 
 	inbounds := []Inbound{apiInbound}
 	isRemoteNode := opts.ServerID != model.LocalNodeID || set.ServerID != model.LocalNodeID
-	if set.VLESSEnabled || set.NaiveEnabled || !isRemoteNode {
+	// Both Naive and XHTTP use the TLS fallback even without Vision users.
+	xhttp := set.XHTTPOn() && (!isRemoteNode || set.XHTTPAvailable(opts.Custom))
+	if set.VLESSEnabled || set.NaiveEnabled || xhttp || !isRemoteNode {
 		inbounds = append(inbounds, vless)
 	}
 	inbounds = append(inbounds, hysteria)
@@ -442,7 +444,7 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 	}
 	// VLESS-XHTTP-TLS: requests on its path reach the decoy through the TCP-TLS lane's
 	// fallback, and the panel's route there (internal/xhttpfront) relays them here.
-	if set.XHTTPOn() {
+	if xhttp {
 		listen, port := innerLaneListen(XHTTPInnerAddr, inbounds)
 		inbounds = append(inbounds, xhttpInbound(listen, port, set.XHTTPPath, laneClients(true, model.LaneXHTTP, users, opts.allowsBuiltin), sniff))
 	}

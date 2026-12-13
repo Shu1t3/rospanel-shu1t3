@@ -2651,3 +2651,25 @@ const MinXHTTPPathLen = 16
 // XHTTPOn reports whether the VLESS-XHTTP-TLS lane runs: switched on, with a path. The
 // path is the lane's address behind the decoy, so without one there is nothing to route.
 func (s *Settings) XHTTPOn() bool { return s.XHTTPEnabled && s.XHTTPPath != "" }
+
+// XHTTPAvailable also accounts for nodes configured before the TLS fallback
+// was reserved for XHTTP. Never displace an existing listener on upgrade or
+// advertise a route that cannot be reached through the front.
+func (s *Settings) XHTTPAvailable(custom []Inbound) bool {
+	if !s.XHTTPOn() {
+		return false
+	}
+	if s.VLESSEnabled || s.NaiveEnabled {
+		return true
+	}
+	port := s.VLESSPort
+	if s.MTProtoEnabled && s.MTProtoPort == port || s.MieruEnabled && s.MieruPort == port && MieruTransportOr(s.MieruTransport) != MieruUDP {
+		return false
+	}
+	for _, in := range custom {
+		if in.Enabled && ProtoOf(in.Protocol) == "tcp" && (in.Port == port || in.Protocol == InbTor && port == TorSocksPort) {
+			return false
+		}
+	}
+	return true
+}

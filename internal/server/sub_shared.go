@@ -66,6 +66,9 @@ func (rt *Router) sharedSubInputs() subSharedRead {
 	if read.inbounds, err = rt.mgr.Store().AllInbounds(); err != nil {
 		read.inbounds, whole = nil, false
 	}
+	for _, node := range read.nodes {
+		node.XHTTPEnabled = node.XHTTPAvailable(read.inbounds[node.ServerID])
+	}
 	if read.ext, err = rt.mgr.Store().EnabledExtServers(); err != nil {
 		slog.Error("extsub: reading the enabled servers failed", "err", err)
 		read.ext, whole = nil, false

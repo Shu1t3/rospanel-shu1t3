@@ -94,3 +94,46 @@ func TestLanesTakeXHTTPOffVLESS(t *testing.T) {
 		t.Errorf("lanes = %+v", got)
 	}
 }
+
+func TestNodeXHTTPWithoutVision(t *testing.T) {
+	set := xhttpSettings()
+	set.ServerID, set.VLESSEnabled = 12, false
+	opts := Options{ServerID: 12, PanelDest: "127.0.0.1:8080"}
+	users := []model.User{{ID: 1, UUID: "uuid-1"}}
+	cfg, err := Generate(set, users, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tls := findInbound(cfg, TagVLESS)
+	if tls == nil || tls.Port != 443 {
+		t.Fatal("missing public TLS listener for XHTTP")
+	}
+	settings := tls.Settings.(VLESSInboundSettings)
+	if len(settings.Clients) != 0 || len(settings.Fallbacks) != 1 || settings.Fallbacks[0].Dest != opts.PanelDest {
+		t.Fatal("expected only the fallback, without Vision clients")
+	}
+	if lane := findInbound(cfg, TagXHTTP); lane == nil || len(lane.Settings.(VLESSInboundSettings).Clients) != 1 {
+		t.Fatal("missing XHTTP user")
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, port := FrontVLESSRaw(raw); port != 443 {
+		t.Fatalf("agent front port %d", port)
+	}
+
+	// Older panels allowed a custom TCP listener here when Vision was off.
+	opts.Custom = []model.Inbound{{ID: 7, ServerID: 12, Enabled: true, Protocol: model.InbTrojan, Port: 443}}
+	opts.Custom[0].Normalize()
+	cfg, err = Generate(set, users, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findInbound(cfg, TagVLESS) != nil || findInbound(cfg, TagXHTTP) != nil || findInbound(cfg, "custom-7") == nil {
+		t.Fatal("legacy custom listener should retain the port")
+	}
+	if !set.XHTTPOn() {
+		t.Fatal("generator mutated the configured switch")
+	}
+}

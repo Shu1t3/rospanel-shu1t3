@@ -396,7 +396,8 @@ func (m *Manager) ApplyNodeConnections(id int64, u ConnectionsUpdate) error {
 	if !naiveAsked {
 		naiveOn = derefBool(n.NaiveEnabled)
 	}
-	if u.Protocols["vless"] || naiveOn || u.Protocols["reality"] {
+	needsTLS := u.Protocols["vless"] || naiveOn || u.Protocols["xhttp"]
+	if needsTLS || u.Protocols["reality"] {
 		inbounds, err := m.store.Inbounds(id)
 		if err != nil {
 			return err
@@ -413,10 +414,10 @@ func (m *Manager) ApplyNodeConnections(id int64, u ConnectionsUpdate) error {
 			if !in.Enabled || model.ProtoOf(in.Protocol) != "tcp" {
 				continue
 			}
-			if in.Enabled && in.Protocol == model.InbTor && (u.Protocols["reality"] && u.RealityPort == model.TorSocksPort || (u.Protocols["vless"] || naiveOn) && vlessPort == model.TorSocksPort) {
+			if in.Enabled && in.Protocol == model.InbTor && (u.Protocols["reality"] && u.RealityPort == model.TorSocksPort || needsTLS && vlessPort == model.TorSocksPort) {
 				return invalidCode("err.tcpPortTaken", "TCP-порт {{port}} уже занят — выберите другой", map[string]any{"port": model.TorSocksPort})
 			}
-			if (u.Protocols["vless"] || naiveOn) && in.Port == vlessPort {
+			if needsTLS && in.Port == vlessPort {
 				return invalidCode("err.portTakenByInbound", "порт {{port}} уже занят подключением «{{who}}»", map[string]any{"port": in.Port, "who": in.Name})
 			}
 			if u.Protocols["reality"] && in.Port == u.RealityPort {

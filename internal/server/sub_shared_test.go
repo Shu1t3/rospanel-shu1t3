@@ -166,3 +166,39 @@ func TestSubscriptionInputsUnderConcurrency(t *testing.T) {
 		t.Errorf("after the changes a fetch sees %d inbounds, the store has %d (want 10)", len(got), len(want[model.LocalNodeID]))
 	}
 }
+
+func TestSubscriptionOmitsNodeXHTTPOnLegacyPortConflict(t *testing.T) {
+	t.Parallel()
+	rt, st := rolesTestRouter(t)
+	if err := st.EnsureXHTTPPath(func() (string, error) { return "/abcdefgh12345678", nil }); err != nil {
+		t.Fatal(err)
+	}
+	n, err := rt.mgr.CreateNode("edge", "edge.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeProtocols(n.ID, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeXHTTPEnabled(n.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateNodeStatus(n.ID, model.NodeStatusUpdate{
+		LastSeen: time.Now().Unix(), XrayRunning: true, CertSHA256: "aa", ServesXHTTP: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		rt.writes.Add(1)
+		nodes := rt.sharedSubInputs().nodes
+		if len(nodes) != 1 || nodes[0].ServerID != n.ID || nodes[0].XHTTPOn() != want {
+			t.Fatalf("expected a single node with XHTTP=%v", want)
+		}
+	}
+	check(true)
+	if _, err := st.CreateInbound(model.Inbound{ServerID: n.ID, Enabled: true, Name: "legacy", Protocol: model.InbTrojan, Port: 443}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
