@@ -7,6 +7,20 @@
 
 * **tor:** diagnose WebTunnel connectivity and replace bridges without installing packages ([d694f90](https://github.com/Shu1t3/rospanel-shu1t3/commit/d694f90197d6605c09623dd16f7880e123d01693))
 
+### Русский
+
+* **Диагностика Tor в панели.** Обновите мастер и агент выбранной ноды. В разделе «VLESS → Tor» нажмите «Диагностика Tor». Панель покажет процент загрузки, подтверждённый выходной IP и время запроса к Tor Project через локальный SOCKS5.
+* **Проверка мостов.** Для каждого настроенного моста сервер напрямую проверяет DNS, TCP и TLS. Мост видит IP сервера. В отчёте отображаются номера мостов, этап ошибки и время проверки. Успешный TLS подтверждает доступность HTTPS-сервера. Выход через Tor проверяется отдельно.
+* **AppArmor и установка.** Панель различает запрет запуска транспорта и запрет чтения mountinfo. При занятой блокировке отображается доступный PID установщика и отметка о приостановке процесса.
+* **Замена без установки пакетов.** Для WebTunnel под управлением RosPanel вставьте полный новый список в панели или выполните `sudo /usr/local/bin/rospanel tor install --replace-bridges`. Изменение списка перезапускает Tor для всех профилей на этом сервере. Если применение или проверка выхода не пройдёт, установщик вернёт предыдущую конфигурацию.
+
+### English
+
+* **Panel diagnostics.** Update the master and the selected node agent. Run Tor diagnostics under VLESS → Tor to see bootstrap progress, the verified exit IP and the time taken to reach Tor Project through local SOCKS5.
+* **Bridge checks.** The server checks DNS, TCP and TLS directly for each configured bridge. The bridge sees the server IP. Results identify bridges by number and include the failing stage and elapsed time. TLS success confirms HTTPS reachability. Tor egress is checked separately.
+* **AppArmor and installer status.** The panel distinguishes transport execution denials from mountinfo read denials. It shows the installer PID when available and flags suspended processes.
+* **Replace bridges without installing packages.** For managed WebTunnel configurations, submit the complete replacement list in the panel or run `sudo /usr/local/bin/rospanel tor install --replace-bridges`. Changing bridges restarts Tor for all profiles on that host. If applying the change or verifying egress fails, the installer restores the previous configuration.
+
 ## [5.14.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.13.0...v5.14.0) (2026-12-13)
 
 
