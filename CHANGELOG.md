@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.15.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.14.0...v5.15.0) (2026-12-14)
+
+
+### Features
+
+* **tor:** diagnose WebTunnel connectivity and replace bridges without installing packages ([d694f90](https://github.com/Shu1t3/rospanel-shu1t3/commit/d694f90197d6605c09623dd16f7880e123d01693))
+
 ## [5.14.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.13.0...v5.14.0) (2026-12-13)
 
 
