@@ -13,6 +13,7 @@ import (
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/awg"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/hostfw"
+	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
 
 // PathPrefix is the fixed sub-path under the panel's random node-API segment, so
@@ -75,15 +76,22 @@ type JoinResponse struct {
 
 // TorDetails is optional on older agents. Never report bridge lines or URLs.
 type TorDetails struct {
-	WebTunnelSupported bool   `json:"webtunnel_supported"`
-	Mode               string `json:"mode"`
-	Bootstrap          *int   `json:"bootstrap,omitempty"`
+	DiagnosticsSupported bool                      `json:"diagnostics_supported,omitempty"`
+	Diagnosing           bool                      `json:"diagnosing,omitempty"`
+	Diagnostics          *torinstaller.Diagnostics `json:"diagnostics,omitempty"`
+	LockPID              int                       `json:"lock_pid,omitempty"`
+	LockPaused           bool                      `json:"lock_paused,omitempty"`
+	WebTunnelSupported   bool                      `json:"webtunnel_supported"`
+	Mode                 string                    `json:"mode"`
+	Bootstrap            *int                      `json:"bootstrap,omitempty"`
 }
 
 // TorCommand carries a short-lived request, never part of persisted node state.
 type TorCommand struct {
-	ID      string `json:"id"`
-	Bridges string `json:"bridges"`
+	Diagnose    bool   `json:"diagnose,omitempty"`
+	ReplaceOnly bool   `json:"replace_only,omitempty"`
+	ID          string `json:"id"`
+	Bridges     string `json:"bridges"`
 }
 
 // SyncRequest is the body of every long-poll. The node states what it currently
@@ -461,11 +469,14 @@ type SiteSample struct {
 type SyncResponse struct {
 	// Never use TorInstall for a WebTunnel command. A legacy agent ignores
 	// TorWebTunnel entirely instead of silently installing direct Tor.
-	TorWebTunnel *TorCommand `json:"tor_webtunnel,omitempty"`
-	TorInstall   string      `json:"tor_install,omitempty"` // opaque request ID only, never a command line
-	Changed      bool        `json:"changed"`
-	AckReport    int64       `json:"ack_report"` // highest ReportID the panel has ingested
-	State        *NodeState  `json:"state,omitempty"`
+	// Separate field: an agent without diagnostics must never interpret a
+	// replacement or read-only request as a package installation.
+	TorMaintenance *TorCommand `json:"tor_maintenance,omitempty"`
+	TorWebTunnel   *TorCommand `json:"tor_webtunnel,omitempty"`
+	TorInstall     string      `json:"tor_install,omitempty"` // opaque request ID only, never a command line
+	Changed        bool        `json:"changed"`
+	AckReport      int64       `json:"ack_report"` // highest ReportID the panel has ingested
+	State          *NodeState  `json:"state,omitempty"`
 	// Split and Delta are the state for an agent that speaks DeltaRev: all of it, or
 	// what changed since the state it holds. At most one of State, Split and Delta is
 	// set, and Changed is true with any of them.

@@ -5,29 +5,30 @@ import (
 	"time"
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/nodeapi"
+	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
 
 func TestTorCommandScopeAndExpiry(t *testing.T) {
 	var f torFleet
 	for _, state := range []string{"external", "unsupported", "installing", "bogus", ""} {
 		f.report(7, state, "", nil)
-		if _, wake := f.status(7, true, ""); wake || f.command(7, true).ID != "" {
+		if _, wake := f.status(7, true, nodeapi.TorCommand{}); wake || f.command(7, true).ID != "" {
 			t.Fatalf("accepted command for %q", state)
 		}
 	}
 	f.report(7, "absent", "", nil)
-	if _, wake := f.status(7, true, ""); !wake || f.command(8, true).ID != "" {
+	if _, wake := f.status(7, true, nodeapi.TorCommand{}); !wake || f.command(8, true).ID != "" {
 		t.Fatal("incorrect target")
 	}
 	n := f.nodes[7]
 	n.deadline = time.Now().Add(-time.Second)
 	f.nodes[7] = n
-	if got, _ := f.status(7, false, ""); got.State != "failed" || f.command(7, true).ID != "" {
+	if got, _ := f.status(7, false, nodeapi.TorCommand{}); got.State != "failed" || f.command(7, true).ID != "" {
 		t.Fatal("expired command delivered")
 	}
 	n.seen = time.Now().Add(-time.Hour)
 	f.nodes[7] = n
-	if got, wake := f.status(7, true, ""); got.State != "offline" || wake {
+	if got, wake := f.status(7, true, nodeapi.TorCommand{}); got.State != "offline" || wake {
 		t.Fatal("scheduled on offline node")
 	}
 }
@@ -36,7 +37,7 @@ func TestTorWebTunnelLifetime(t *testing.T) {
 	var f torFleet
 	details := &nodeapi.TorDetails{WebTunnelSupported: true, Mode: "webtunnel"}
 	f.report(7, "ready", "", details)
-	if status, wake := f.status(7, true, "one"); status.State != "pending" || !wake {
+	if status, wake := f.status(7, true, nodeapi.TorCommand{Bridges: "one"}); status.State != "pending" || !wake {
 		t.Fatal("command not queued")
 	}
 	first := f.command(7, true)
@@ -47,10 +48,10 @@ func TestTorWebTunnelLifetime(t *testing.T) {
 	if f.command(7, true).ID != "" || f.nodes[7].request.Bridges != "" {
 		t.Fatal("retained or delivered expired credentials")
 	}
-	if status, _ := f.status(7, false, ""); status.State != "failed" {
+	if status, _ := f.status(7, false, nodeapi.TorCommand{}); status.State != "failed" {
 		t.Fatal("expiry not reported")
 	}
-	_, _ = f.status(7, true, "two")
+	_, _ = f.status(7, true, nodeapi.TorCommand{Bridges: "two"})
 	f.expire(7, first.ID)
 	f.report(7, "ready", first.ID, details)
 	if next := f.command(7, true); next.ID == first.ID || next.Bridges != "two" {
@@ -60,7 +61,7 @@ func TestTorWebTunnelLifetime(t *testing.T) {
 	if f.command(7, true).ID != "" || f.nodes[7].request.Bridges != "" {
 		t.Fatal("downgrade retained credentials")
 	}
-	_, _ = f.status(7, true, "three")
+	_, _ = f.status(7, true, nodeapi.TorCommand{Bridges: "three"})
 	if f.command(7, true).ID != "" {
 		t.Fatal("queued for old agent")
 	}
@@ -70,8 +71,59 @@ func TestTorRejectUntrustedDetails(t *testing.T) {
 	var f torFleet
 	progress := 101
 	f.report(1, "ready", "", &nodeapi.TorDetails{Mode: "untrusted", Bootstrap: &progress})
-	status, _ := f.status(1, false, "")
+	status, _ := f.status(1, false, nodeapi.TorCommand{})
 	if status.Bootstrap != nil || status.Mode != "" {
 		t.Fatal("untrusted details reflected")
+	}
+}
+
+func TestTorMaintenanceRequiresCapability(t *testing.T) {
+	var f torFleet
+	details := &nodeapi.TorDetails{WebTunnelSupported: true, Mode: "webtunnel"}
+	f.report(7, "running", "", details)
+	for _, cmd := range []nodeapi.TorCommand{{Diagnose: true}, {ReplaceOnly: true, Bridges: "private"}} {
+		if _, wake := f.status(7, true, cmd); wake || f.command(7, true).ID != "" {
+			t.Fatal("old agent received maintenance")
+		}
+	}
+	details.DiagnosticsSupported = true
+	details.LockPID, details.LockPaused = 123, true
+	f.report(7, "running", "", details)
+	if s, wake := f.status(7, true, nodeapi.TorCommand{ReplaceOnly: true, Bridges: "private"}); wake || s.LockPID != 123 || !s.LockPaused {
+		t.Fatal("ignored suspended installer")
+	}
+	if _, wake := f.status(7, true, nodeapi.TorCommand{Diagnose: true}); !wake {
+		t.Fatal("lock prevented read-only check")
+	}
+	details.DiagnosticsSupported = false
+	f.report(7, "running", "", details)
+	if f.command(7, true).ID != "" {
+		t.Fatal("maintenance survived downgrade")
+	}
+}
+
+func TestTorDiagnosticReport(t *testing.T) {
+	var f torFleet
+	info := torinstaller.Diagnostics{CheckedAt: time.Now().Unix(), Exit: "ok", ExitIP: "8.8.8.8", LatencyMS: 42, AppArmor: "mountinfo", Bridges: []torinstaller.BridgeCheck{{State: "tls_timeout"}}}
+	details := &nodeapi.TorDetails{DiagnosticsSupported: true, Diagnostics: &info}
+	f.report(7, "ready", "", details)
+	if s, _ := f.status(7, false, nodeapi.TorCommand{}); s.Diagnostics == nil || s.Diagnostics.ExitIP != info.ExitIP {
+		t.Fatal("dropped valid report")
+	}
+	for _, bad := range []func(*torinstaller.Diagnostics){
+		func(d *torinstaller.Diagnostics) { d.ExitIP = "127.0.0.1" },
+		func(d *torinstaller.Diagnostics) { d.AppArmor = "journal secret" },
+		func(d *torinstaller.Diagnostics) {
+			d.Bridges = []torinstaller.BridgeCheck{{State: "https://bridge.invalid/private"}}
+		},
+		func(d *torinstaller.Diagnostics) { d.Bridges = make([]torinstaller.BridgeCheck, 17) },
+	} {
+		raw := info
+		bad(&raw)
+		details.Diagnostics = &raw
+		f.report(7, "ready", "", details)
+		if s, _ := f.status(7, false, nodeapi.TorCommand{}); s.Diagnostics != nil {
+			t.Fatal("forwarded untrusted result")
+		}
 	}
 }

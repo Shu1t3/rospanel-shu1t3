@@ -286,7 +286,10 @@ func (rt *Router) writeNodeSync(w http.ResponseWriter, r *http.Request, nodeID, 
 		// arrives or the waiter gives up, so a probe that misses one round trip is
 		// simply asked again on the next.
 		resp.ProbePorts = rt.mgr.NodeProbePorts(nodeID)
-		if cmd := rt.mgr.NodeTorInstall(nodeID); cmd.Bridges != "" {
+		if cmd := rt.mgr.NodeTorInstall(nodeID); cmd.Diagnose || cmd.ReplaceOnly {
+			resp.TorMaintenance = &cmd
+			w.Header().Set("Cache-Control", "no-store")
+		} else if cmd.Bridges != "" {
 			resp.TorWebTunnel = &cmd
 			w.Header().Set("Cache-Control", "no-store")
 		} else {

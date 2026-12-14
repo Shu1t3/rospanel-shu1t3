@@ -51,7 +51,7 @@ bridge_config() {
 
 read_bridges() {
 	local LC_ALL=C input='' line
-	if [[ $1 == --webtunnel-tty ]]; then
+	if [[ $1 == --webtunnel-tty || $1 == --replace-bridges-tty ]]; then
 		echo 'Paste WebTunnel bridges, one per line. End with a blank line.' >&2
 		while IFS= read -rs line </dev/tty; do
 			echo >&2
@@ -237,7 +237,7 @@ install_client() (
 	# Keep EXIT state in this private subshell. Bash can unwind function
 	# locals before invoking the trap when a nested command fails under -e.
 	config=$1
-	local bridges=${2:-} transport='' updated='' fresh='' action=start
+	local bridges=${2:-} replace_only=${3:-} transport='' updated='' fresh='' action=start
 	transaction='' profile_changed='' restore='' masked=''
 	umask 022
 	[[ ! -L $config ]] || die "Refusing symlink $config"
@@ -246,8 +246,16 @@ install_client() (
 	else
 		fresh=1
 	fi
+	if [[ -n $replace_only ]]; then
+		# Recheck under the install lock. The node's mode or dependencies may
+		# have changed since the panel offered the replacement.
+		[[ -n $transport && -n $bridges ]] || die "Expected an existing managed WebTunnel configuration and a new bridge list"
+		find_transport || die "Configured WebTunnel client missing. Run the full installer"
+		verify_binary
+	fi
 	if [[ -n $fresh ]] || ! command -v jq >/dev/null || ! command -v ss >/dev/null ||
 		! command -v curl >/dev/null || ! command -v tor >/dev/null; then
+		[[ -z $replace_only ]] || die "Missing Tor or verification tools. Run the full installer"
 		apt_refresh
 		apt-get install -y --no-install-recommends iproute2 ca-certificates curl jq procps
 	fi
@@ -256,7 +264,7 @@ install_client() (
 		sockets=$(listeners)
 		[[ -z $sockets ]] || die "TCP port 9050 already in use"
 	fi
-	if [[ -n $bridges || -n $transport ]]; then install_transport; fi
+	if [[ -z $replace_only && ( -n $bridges || -n $transport ) ]]; then install_transport; fi
 	trap finish_install EXIT
 	trap 'exit 130' INT TERM HUP
 	if [[ -n $fresh ]]; then
@@ -294,14 +302,14 @@ install_client() (
 	else
 		verify_config "$config"
 	fi
-	if [[ -n $transport ]]; then configure_apparmor; fi
+	if [[ -z $replace_only && -n $transport ]]; then configure_apparmor; fi
 	if [[ -n $masked ]]; then
 		systemctl unmask --runtime tor@default.service
 		masked=''
 	fi
 	# tor.service is the autostart target. tor@default may already be running
 	# with the package defaults immediately after apt-get install.
-	systemctl enable --now tor.service
+	if [[ -z $replace_only ]]; then systemctl enable --now tor.service; fi
 	systemctl "$action" tor@default.service
 	check_tor
 )
@@ -315,14 +323,18 @@ verify_config() {
 if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then
 	(( EUID == 0 )) || die "Run as root"
 	[[ -d /run/systemd/system && -x /usr/bin/apt-get ]] || die "Requires Debian/Ubuntu and systemd"
-	bridges=''
+	bridges='' replace_only=''
 	case "$*" in
 		'') ;;
 		--check) check_tor; exit 0 ;;
 		--webtunnel|--webtunnel-tty) bridges=$(read_bridges "$1") ;;
-		*) die "Usage: sudo bash scripts/install-tor.sh [--check | --webtunnel < bridges.txt | --webtunnel-tty]" ;;
+		--replace-bridges|--replace-bridges-tty) replace_only=1; bridges=$(read_bridges "$1") ;;
+		*) die "Usage: sudo bash scripts/install-tor.sh [--check | --webtunnel < bridges.txt | --webtunnel-tty | --replace-bridges < bridges.txt | --replace-bridges-tty]" ;;
 	esac
-	exec 9>/run/rospanel-install-tor.lock
+	exec 9>>/run/rospanel-install-tor.lock
 	flock -n 9 || die "Tor installation already in progress"
-	install_client /etc/tor/torrc "$bridges" </dev/null
+	# A restricted panel may not read the CLI process's /proc/PID/fd.
+	# Readers use this hint only while the kernel confirms a live lock.
+	printf '%s\n' "$BASHPID" >/run/rospanel-install-tor.lock
+	install_client /etc/tor/torrc "$bridges" "$replace_only" </dev/null
 fi

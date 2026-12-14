@@ -44,6 +44,7 @@ Commands:
   tor check          Verify the local SOCKS listener and Tor exit without installing.
   tor install        Install, start and check the local Tor client (root, Debian/Ubuntu).
   tor install --webtunnel  Set up WebTunnel bridges from a prompt or stdin.
+  tor install --replace-bridges  Replace managed WebTunnel bridges without installing packages.
   node <sub>         Node mode: install --join '<url>', run, set-panel, status,
                      uninstall (see rospanel node help).
   candidate          Run in passive candidate mode for master node migration.

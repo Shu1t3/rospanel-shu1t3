@@ -53,6 +53,14 @@ func (f *torFleet) report(id int64, state, ack string, details *nodeapi.TorDetai
 	n := f.nodes[id]
 	n.status = TorStatus{State: state}
 	if details != nil {
+		if details.DiagnosticsSupported && state != "unsupported" && state != "external" {
+			n.status.DiagnosticsSupported = true
+			n.status.Diagnosing = details.Diagnosing
+			n.status.Diagnostics = checkedDiagnostics(details.Diagnostics)
+			if details.LockPID > 0 && details.LockPID <= 1<<22 {
+				n.status.LockPID, n.status.LockPaused = details.LockPID, details.LockPaused
+			}
+		}
 		n.status.WebTunnelSupported = details.WebTunnelSupported && state != "unsupported" && state != "external"
 		if details.Mode == "direct" || details.Mode == "webtunnel" {
 			n.status.Mode = details.Mode
@@ -62,6 +70,7 @@ func (f *torFleet) report(id int64, state, ack string, details *nodeapi.TorDetai
 		}
 	}
 	if ack == n.request.ID || state == "unsupported" || state == "external" ||
+		((n.request.Diagnose || n.request.ReplaceOnly) && !n.status.DiagnosticsSupported) ||
 		(n.request.Bridges != "" && !n.status.WebTunnelSupported) {
 		n.request = nodeapi.TorCommand{}
 	}
@@ -71,20 +80,22 @@ func (f *torFleet) report(id int64, state, ack string, details *nodeapi.TorDetai
 
 // TorClient returns the current state, optionally requesting install + start.
 // The installer has its own time limit and outlives the short HTTP request.
-func (m *Manager) TorClient(id int64, start bool, bridges string) (TorStatus, error) {
+func (m *Manager) TorClient(id int64, start bool, cmd nodeapi.TorCommand) (TorStatus, error) {
 	if id == model.LocalNodeID {
-		var status TorStatus
+		local := &m.tor.local
+		status := TorStatus{State: local.Status()}
 		if start {
-			status.State = m.tor.local.StartWithBridges(context.Background(), bridges)
-		} else {
-			status.State = m.tor.local.Status()
+			ctx := context.Background()
+			switch {
+			case cmd.Diagnose:
+				local.StartDiagnostics(ctx)
+			case cmd.ReplaceOnly:
+				status.State = local.ReplaceBridges(ctx, cmd.Bridges)
+			default:
+				status.State = local.StartWithBridges(ctx, cmd.Bridges)
+			}
 		}
-		status.WebTunnelSupported = status.State != "unsupported" && status.State != "external"
-		mode, bootstrap := m.tor.local.Details()
-		status.Mode = mode
-		if bootstrap >= 0 {
-			status.Bootstrap = &bootstrap
-		}
+		status.TorDetails = nodeapi.ReadTorDetails(local, status.State)
 		return status, nil
 	}
 	node, err := m.store.GetNode(id)
@@ -97,14 +108,14 @@ func (m *Manager) TorClient(id int64, start bool, bridges string) (TorStatus, er
 	if !node.Enabled {
 		return TorStatus{State: "offline"}, nil
 	}
-	status, wake := m.tor.status(id, start, bridges)
+	status, wake := m.tor.status(id, start, cmd)
 	if wake {
 		m.nodes.wakeOne(id)
 	}
 	return status, nil
 }
 
-func (f *torFleet) status(id int64, start bool, bridges string) (TorStatus, bool) {
+func (f *torFleet) status(id int64, start bool, cmd nodeapi.TorCommand) (TorStatus, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n, ok := f.nodes[id]
@@ -117,7 +128,7 @@ func (f *torFleet) status(id int64, start bool, bridges string) (TorStatus, bool
 	status := n.status
 	if n.request.ID != "" {
 		if time.Now().Before(n.deadline) {
-			status.Bootstrap = nil
+			status.Bootstrap, status.Diagnostics = nil, nil
 			status.State = "pending"
 			return status, false
 		}
@@ -127,22 +138,30 @@ func (f *torFleet) status(id int64, start bool, bridges string) (TorStatus, bool
 		}
 	}
 	if start {
+		if status.Diagnosing || (status.LockPID > 0 && !cmd.Diagnose) {
+			return status, false
+		}
+		if (cmd.Diagnose || cmd.ReplaceOnly) && (!status.DiagnosticsSupported || status.Mode == "" || (cmd.ReplaceOnly && status.Mode != "webtunnel")) {
+			status.State = "unsupported"
+			return status, false
+		}
 		switch status.State {
 		case "absent", "stopped", "running", "failed", "ready":
-			if bridges != "" && !status.WebTunnelSupported {
+			if cmd.Bridges != "" && !status.WebTunnelSupported {
 				status.State = "unsupported"
 				return status, false
 			}
 			const ttl = 90 * time.Second
 			key := uuid.NewString()
-			n.request = nodeapi.TorCommand{ID: key, Bridges: bridges}
+			cmd.ID = key
+			n.request = cmd
 			n.deadline, n.sent = time.Now().Add(ttl), false
 			f.nodes[id] = n
-			if bridges != "" {
+			if cmd.Bridges != "" {
 				// Drop secret URLs even if this node never polls again.
 				time.AfterFunc(ttl, func() { f.expire(id, key) })
 			}
-			status.Bootstrap = nil
+			status.Bootstrap, status.Diagnostics = nil, nil
 			status.State = "pending"
 			return status, true
 		}
@@ -179,3 +198,43 @@ func (f *torFleet) command(id int64, deliver bool) nodeapi.TorCommand {
 }
 
 func (m *Manager) NodeTorInstall(id int64) nodeapi.TorCommand { return m.tor.command(id, true) }
+
+// Agents are untrusted. Never pass through arbitrary strings or a bridge URL.
+func checkedDiagnostics(raw *torinstaller.Diagnostics) *torinstaller.Diagnostics {
+	if raw == nil || len(raw.Bridges) > 16 || raw.CheckedAt <= 0 || raw.CheckedAt > time.Now().Add(5*time.Minute).Unix() {
+		return nil
+	}
+	d := *raw
+	if d.LatencyMS < 0 || d.LatencyMS > 60000 {
+		return nil
+	}
+	switch d.Exit {
+	case "ok":
+		if !torinstaller.IsPublicTorIP(d.ExitIP) {
+			return nil
+		}
+	case "failed", "stopped":
+		d.ExitIP = ""
+	default:
+		return nil
+	}
+	switch d.AppArmor {
+	case "exec", "mountinfo", "denied", "clear", "unknown":
+	default:
+		return nil
+	}
+	if b := d.Bootstrap; b != nil && (*b < 0 || *b > 100) {
+		return nil
+	}
+	for _, b := range d.Bridges {
+		if b.LatencyMS < 0 || b.LatencyMS > 60000 {
+			return nil
+		}
+		switch b.State {
+		case "ok", "dns", "tcp", "tls", "blocked", "timeout", "dns_timeout", "tcp_timeout", "tls_timeout":
+		default:
+			return nil
+		}
+	}
+	return &d
+}

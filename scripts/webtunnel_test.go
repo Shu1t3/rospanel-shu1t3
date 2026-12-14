@@ -76,7 +76,7 @@ func TestWebTunnelManualAndPipe(t *testing.T) {
 		t.Fatal("missing standalone installer")
 	}
 	// Exercise the exact program/data boundary without running privileged code.
-	args := installerArgs(true)
+	args := installerArgs(true, false)
 	for _, raw := range []string{sampleBridge, strings.Repeat(sampleBridge+"\n", 16), "\nexit 87\n"} {
 		probe := `[[ $1 == --webtunnel ]] || exit 1; cat; exit 0` + "\n"
 		probe += strings.Repeat(" ", len(script)-len(probe))
@@ -85,6 +85,19 @@ func TestWebTunnelManualAndPipe(t *testing.T) {
 		if out, err := cmd.Output(); err != nil || string(out) != raw {
 			t.Fatalf("stdin boundary: %v", err)
 		}
+	}
+}
+
+func TestTorReplaceBridgesPipe(t *testing.T) {
+	args := installerArgs(true, true)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = strings.NewReader(`[[ $1 == --replace-bridges && $# == 1 ]] || exit 1; cat` + "\x00" + sampleBridge)
+	if data, err := cmd.Output(); err != nil || string(data) != sampleBridge {
+		t.Fatal("replacement must pass only the new list on stdin")
+	}
+	var i Installer
+	if state := i.ReplaceBridges(t.Context(), ""); state != "failed" {
+		t.Fatal("empty replacement")
 	}
 }
 

@@ -118,3 +118,52 @@ install_client "$file" "$bridges"
 grep -Fxq 'mask --runtime tor@default.service' "$tmp/systemctl"
 grep -Fxq 'unmask --runtime tor@default.service' "$tmp/systemctl"
 cmp "$file" "$tmp/expected"
+
+# Strict replacement changes only bridges, even if a stale panel offers it
+# before the first installation or after a dependency has disappeared.
+replacement=$(read_bridges --replace-bridges <<<"$other")
+[[ $replacement == "Bridge $other" ]]
+reject read_bridges --replace-bridges <<<"$b"$'\nORPort 1'
+! grep -q qwer "$tmp/stderr" || exit 1
+: >"$tmp/systemctl"
+: >"$tmp/apt"
+echo '# preserve this' >"$override"
+reject install_client "$tmp/missing" "$replacement" 1
+[[ ! -e $tmp/missing ]]
+client_config >"$tmp/direct"
+reject install_client "$tmp/direct" "$replacement" 1
+client_config | cmp - "$tmp/direct"
+echo 'ORPort 9999' >"$tmp/custom"
+reject install_client "$tmp/custom" "$replacement" 1
+grep -qx 'ORPort 9999' "$tmp/custom"
+reject install_client "$file" '' 1
+mv "$tmp/pkg" "$tmp/savedpkg"
+reject install_client "$file" "$replacement" 1
+[[ ! -e $tmp/pkg ]]
+mv "$tmp/savedpkg" "$tmp/pkg"
+(
+	unset -f ss
+	# Hide the host's ss while keeping the utilities used by existing_transport.
+	mkdir "$tmp/path"
+	for name in wc cmp awk sed tr cat; do ln -s "$(command -v "$name")" "$tmp/path/$name"; done
+	PATH=$tmp/path
+	reject install_client "$file" "$replacement" 1
+)
+grep -q 'Missing Tor or verification tools' "$tmp/stderr"
+valid=false
+reject install_client "$file" "$replacement" 1
+valid=true
+[[ ! -s $tmp/systemctl ]]
+cmp "$file" "$tmp/expected"
+is_tor=false
+reject install_client "$file" "$replacement" 1
+cmp "$file" "$tmp/expected"
+[[ $(grep -cx 'restart tor@default.service' "$tmp/systemctl") == 2 ]]
+is_tor=true
+install_client "$file" "$replacement" 1
+web_config /usr/bin/webtunnel-client "$replacement" | cmp - "$file"
+install_client "$file" "$replacement" 1
+[[ $(grep -cx 'restart tor@default.service' "$tmp/systemctl") == 3 ]]
+[[ $(wc -l <"$tmp/systemctl") == 4 ]]
+[[ $(cat "$override") == '# preserve this' && ! -s $tmp/apt ]]
+[[ $(grep -c installed "$tmp/pkg") == 1 ]]

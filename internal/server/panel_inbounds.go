@@ -12,6 +12,7 @@ import (
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/core"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
+	"github.com/Shu1t3/rospanel-shu1t3/internal/nodeapi"
 	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
 
@@ -19,12 +20,12 @@ import (
 // node id otherwise), because an inbound belongs to exactly one machine — its port,
 // its REALITY identity and its hop range are all facts about that box.
 
-// A bodyless POST installs or checks the existing mode. A body can only
-// request WebTunnel. Bad bridge input must never fall back to direct Tor.
+// A bodyless POST installs or checks the existing mode.
+// Invalid diagnostics or bridge input must never fall back to direct Tor.
 func (rt *Router) serverTor(w http.ResponseWriter, r *http.Request, serverID int64) {
 	w.Header().Set("Cache-Control", "no-store")
 	start := r.Method == http.MethodPost
-	var bridges string
+	var cmd nodeapi.TorCommand
 	if start && r.ContentLength != 0 {
 		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 			writeErrCode(w, http.StatusUnsupportedMediaType, "err.expectJSON", "ожидается application/json")
@@ -34,35 +35,47 @@ func (rt *Router) serverTor(w http.ResponseWriter, r *http.Request, serverID int
 		// Read the entire bounded body before starting work. A truncated
 		// request or extra JSON following valid lines must fail as a whole.
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-		var req map[string]string
-		if err != nil || json.Unmarshal(raw, &req) != nil || len(req) != 1 {
-			writeErrCode(w, http.StatusBadRequest, "err.badRequestBody", "неверное тело запроса")
-			return
+		var req map[string]json.RawMessage
+		if err == nil {
+			err = json.Unmarshal(raw, &req)
 		}
-		canonical, err := torinstaller.ParseBridges(req["bridges"])
+		switch {
+		case err == nil && len(req) == 1 && string(req["diagnose"]) == "true":
+			cmd.Diagnose = true
+		case err == nil && (len(req) == 1 || (len(req) == 2 && string(req["replace_only"]) == "true")) && req["bridges"] != nil:
+			cmd.ReplaceOnly = len(req) == 2
+			if err = json.Unmarshal(req["bridges"], &cmd.Bridges); err == nil {
+				cmd.Bridges, err = torinstaller.ParseBridges(cmd.Bridges)
+			}
+		default:
+			err = errors.New("invalid Tor request")
+		}
 		if err != nil {
 			writeErrCode(w, http.StatusBadRequest, "err.badRequestBody", "неверное тело запроса")
 			return
 		}
-		bridges = canonical
 	}
-	status, err := rt.mgr.TorClient(serverID, start, bridges)
+	status, err := rt.mgr.TorClient(serverID, start, cmd)
 	if err != nil {
 		writeManagerErr(w, err)
 		return
 	}
 	if start {
-		auditDetails(r, map[string]any{"server_id": serverID, "set_bridges": bridges != "", "state": status.State})
+		auditDetails(r, map[string]any{"server_id": serverID, "set_bridges": cmd.Bridges != "", "diagnose": cmd.Diagnose, "replace_only": cmd.ReplaceOnly, "state": status.State})
 	}
 	manual := status.State
 	if !status.WebTunnelSupported {
 		manual = "unknown" // A legacy agent may support direct Tor only.
 	}
+	webCommand := torinstaller.ManualWebTunnelCommand(manual)
+	if status.DiagnosticsSupported && status.Mode == "webtunnel" {
+		webCommand = "sudo /usr/local/bin/rospanel tor install --replace-bridges"
+	}
 	writeJSON(w, http.StatusOK, struct {
 		core.TorStatus
 		InstallCommand   string `json:"install_command"`
 		WebTunnelCommand string `json:"webtunnel_command"`
-	}{status, torinstaller.ManualCommand(status.State), torinstaller.ManualWebTunnelCommand(manual)})
+	}{status, torinstaller.ManualCommand(status.State), webCommand})
 }
 
 // serverInbounds lists one server's custom inbounds.

@@ -6,8 +6,10 @@ import {
   createInbound,
   deleteInbound,
   getInboundCatalog,
+  diagnoseTor,
   getTorStatus,
   installTor,
+  type TorDiagnostics,
   type TorStatus,
   listInbounds,
   regenInboundReality,
@@ -22,6 +24,7 @@ import {
   type XmuxForm,
   type NodeView,
 } from "./api";
+import { fmtStamp } from "./format";
 import { useCan } from "./role";
 import { ServerPicker } from "./ServerDialogParts";
 import { ApplyingModal, useXrayApply } from "./apply";
@@ -194,6 +197,46 @@ function validBridges(lines: string[]) {
     lines.every((line) => line.length <= 2048 && format.test(line));
 }
 
+function TorResults({ result }: { result: TorDiagnostics }) {
+  const { t } = useTranslation();
+  const elapsed = (ms?: number) => ms != null ? ` · ${t("reach.probeOk", { ms })}` : "";
+  return (
+    <div className="space-y-1.5 rounded-lg border border-gray-200 p-2 text-xs" aria-live="polite">
+      {!!result.checked_at && (
+        <p className="text-ink-muted">{t("inb.torDiag.checked", { time: fmtStamp(result.checked_at) })}</p>
+      )}
+      {result.exit && (
+        <p className={result.exit === "ok" ? "text-emerald-600" : "text-danger"}>
+          {t(`inb.torDiag.exit.${result.exit}`)}{" "}
+          <bdi dir="ltr" className="break-all font-mono">{result.exit_ip}</bdi>
+          {elapsed(result.latency_ms)}
+        </p>
+      )}
+      {result.apparmor && (
+        <p className={cn(result.apparmor === "exec" ? "text-danger" :
+          ["mountinfo", "denied"].includes(result.apparmor) && "text-amber-600")}>
+          {t(`inb.torDiag.apparmor.${result.apparmor}`)}
+        </p>
+      )}
+      {!!result.bridges?.length && (
+        <ol className="space-y-1">
+          {result.bridges.map((bridge, index) => {
+            const label = t("inb.torDiag.bridge", { number: index + 1 });
+            return (
+              <li key={label} className="flex flex-wrap justify-between gap-x-2">
+                <span>{label}</span>
+                <span className={bridge.state === "ok" ? "text-emerald-600" : "text-danger"}>
+                  {t(`inb.torDiag.probe.${bridge.state}`)}{elapsed(bridge.latency_ms)}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 type TorCheck = "unverified" | "ready" | "waiting" | "draft";
 
 function TorControls({
@@ -211,19 +254,23 @@ function TorControls({
   const [bridgeAction, setBridgeAction] = useState<"preserve" | "replace" | "requested">("preserve");
   const [bridges, setBridges] = useState("");
   const state = status?.state;
-  const waiting = state === "pending" || state === "installing";
+  const waiting = state === "pending" || state === "installing" || !!status?.diagnosing;
+  const locked = !!status?.lock_pid;
+  const progress = status?.bootstrap ?? (!waiting ? status?.diagnostics?.bootstrap : undefined);
+  const canDiagnose = status?.diagnostics_supported && !!status.mode && !waiting;
   const active = status?.mode === "webtunnel";
   // Forget submitted addresses, retaining only enough context to offer the
   // correct manual command if the host rolls back or goes offline.
   const editBridges = bridgeAction === "replace" ||
     (bridgeAction === "requested" && !waiting && state !== "ready" && state !== "running");
+  const replaceOnly = editBridges && active && !!status?.diagnostics_supported;
   const lines = bridges.split("\n").map((line) => line.trim()).filter(Boolean);
   const invalid = editBridges && !validBridges(lines);
   const command = editBridges ? status?.webtunnel_command : status?.install_command;
   const manual = !!status && (["unsupported", "offline", "unknown", "external"].includes(status.state) ||
     (editBridges && !status.webtunnel_supported));
   const check: TorCheck = (waiting && !error) || busy ? "waiting" : bridges.trim() ? "draft" :
-    !error && !editBridges && state === "ready" ? "ready" : "unverified";
+    !error && !locked && !editBridges && state === "ready" ? "ready" : "unverified";
 
   useEffect(() => {
     onCheck?.(check);
@@ -244,24 +291,37 @@ function TorControls({
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (busy || (!waiting && state !== "running")) return;
-    const timer = window.setTimeout(refresh, waiting ? 5000 : 15000);
+    if (busy || (!waiting && !locked && state !== "running")) return;
+    const timer = window.setTimeout(refresh, waiting || locked ? 5000 : 15000);
     return () => window.clearTimeout(timer);
-  }, [busy, refresh, state, waiting]);
+  }, [busy, locked, refresh, state, waiting]);
 
-  const action = t(editBridges ? "inb.torApplyBridges" :
+  const diagnose = async () => {
+    if (!canDiagnose || busy) return;
+    setBusy(true);
+    try {
+      setStatus(await diagnoseTor(serverId));
+      setError("");
+    } catch (e) {
+      notifyError(errMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const action = t(replaceOnly ? "inb.torDiag.replace" : editBridges ? "inb.torApplyBridges" :
     state === "running" || state === "ready" ? "inb.torVerify" : "inb.torInstall");
   const install = async () => {
-    if (invalid || manual || busy || waiting) return;
+    if (invalid || manual || busy || waiting || locked) return;
     setBusy(true);
     try {
       const confirmed = await confirm({
         title: action,
-        body: t(editBridges ? "inb.torBridgeConfirm" : "inb.torConfirm", { name }),
+        body: t(replaceOnly ? "inb.torDiag.confirm" : editBridges ? "inb.torBridgeConfirm" : "inb.torConfirm", { name }),
         confirmLabel: action,
       });
       if (!confirmed) return;
-      const next = await installTor(serverId, editBridges ? lines.join("\n") : undefined);
+      const next = await installTor(serverId, editBridges ? lines.join("\n") : undefined, replaceOnly);
       setStatus(next);
       if (next.state === "installing" || next.state === "pending") {
         setBridges("");
@@ -280,20 +340,35 @@ function TorControls({
       <div className="flex flex-wrap items-center gap-2">
         {status?.mode && !waiting && <Badge>{active ? "WebTunnel" : t("inb.torDirect")}</Badge>}
         <span role="status" className={cn("min-w-32 flex-1 text-sm",
-          (error || state === "failed") && "text-danger", !error && state === "ready" && "text-emerald-600")}>
-          {error || (state ? t(`inb.torStatus.${state}`) : t("common.loading"))}
+          (error || (!waiting && state === "failed")) && "text-danger",
+          !error && !waiting && state === "ready" && "text-emerald-600")}>
+          {error || (status?.diagnosing ? t("inb.torDiag.running") : state ? t(`inb.torStatus.${state}`) : t("common.loading"))}
         </span>
         <Button size="sm" variant="light" color="gray" disabled={busy} onClick={refresh}>
           {t("common.refresh")}
         </Button>
       </div>
-      {status?.bootstrap != null && status.bootstrap >= 0 && (waiting || state === "running" || state === "failed") && (
+      {locked && (
+        <p role="status" className={status?.lock_paused ? "text-sm text-danger" : "text-xs text-ink-muted"}>
+          {t(status?.lock_paused ? "inb.torDiag.paused" : "inb.torDiag.locked", { pid: status?.lock_pid })}
+        </p>
+      )}
+      {progress != null && progress >= 0 && (
         <label className="flex items-center gap-2 text-xs">
-          {t("inb.torBootstrap")} {status.bootstrap}%
-          <progress className="h-2 min-w-0 flex-1 accent-brand-600" value={status.bootstrap} max={100} />
+          {t("inb.torBootstrap")} {progress}%
+          <progress className="h-2 min-w-0 flex-1 accent-brand-600" value={progress} max={100} />
         </label>
       )}
       <p className="text-xs text-ink-muted">{t("inb.torHint")}</p>
+      {canDiagnose && (
+        <>
+          <Button className="self-start" size="sm" variant="light" disabled={busy || !!error} onClick={diagnose}>
+            {t("inb.torDiag.run")}
+          </Button>
+          <p className="text-xs text-ink-muted">{t(active ? "inb.torDiag.notice" : "inb.torDiag.direct")}</p>
+          {status.diagnostics && <TorResults result={status.diagnostics} />}
+        </>
+      )}
       {status && (!waiting || error) && (
         <>
           <label className="flex items-center justify-between gap-3 text-sm">
@@ -311,7 +386,7 @@ function TorControls({
             <>
               <a className="self-start text-xs text-accent underline" href="https://bridges.torproject.org/"
                 target="_blank" rel="noreferrer">{t("inb.torGetBridges")}</a>
-              <p className="text-xs text-ink-muted">{t("inb.torRepo")}</p>
+              <p className="text-xs text-ink-muted">{t(replaceOnly ? "inb.torDiag.replaceHint" : "inb.torRepo")}</p>
               {!manual && (
                 <div spellCheck={false} translate="no" className="[&_textarea]:[direction:ltr]">
                   <Textarea
@@ -329,7 +404,7 @@ function TorControls({
             </>
           )}
           {!error && !manual && (
-            <Button className="self-start max-w-full" size="sm" disabled={busy || invalid} onClick={install}>
+            <Button className="self-start max-w-full" size="sm" disabled={busy || invalid || locked} onClick={install}>
               {action}
             </Button>
           )}

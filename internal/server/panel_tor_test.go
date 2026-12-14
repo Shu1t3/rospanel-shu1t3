@@ -164,7 +164,8 @@ func TestPanelTorWebTunnel(t *testing.T) {
 		t.Fatal("command survived legacy rejection")
 	}
 	for _, bad := range []string{
-		`{}`, `null`, body + `{}`, `{"bridges":""}`, `{"mode":"webtunnel"}`, `{"bridges":"` + bridge + `\nControlPort 9051"}`,
+		`{}`, `null`, body + `{}`, `{"diagnose":false}`, `{"diagnose":"true"}`, `{"replace_only":true}`,
+		`{"diagnose":true,"bridges":"` + bridge + `"}`, `{"replace_only":false,"bridges":"` + bridge + `"}`, `{"bridges":""}`, `{"mode":"webtunnel"}`, `{"bridges":"` + bridge + `\nControlPort 9051"}`,
 		`{"bridges":"` + bridge + `","command":"ignored"}`,
 		`{"bridges":"` + strings.Repeat("x", 65536) + `"}`,
 	} {
@@ -187,4 +188,27 @@ func TestPanelTorWebTunnel(t *testing.T) {
 		t.Fatal("replayed after acknowledgement")
 	}
 	check("GET", "", 200, "installing", true)
+	details.DiagnosticsSupported = true
+	syncNode("running", cmd.ID, details)
+	check("POST", `{"diagnose":true}`, 200, "pending", true)
+	resp := syncNode("running", cmd.ID, details)
+	diag := resp.TorMaintenance
+	if diag == nil || !diag.Diagnose || diag.ID == "" || diag.Bridges != "" || resp.TorWebTunnel != nil {
+		t.Fatal("diagnosis reached an installer")
+	}
+	details.Diagnosing = true
+	if syncNode("running", diag.ID, details).TorMaintenance != nil {
+		t.Fatal("diagnosis replayed")
+	}
+	details.Diagnosing = false
+	syncNode("running", diag.ID, details)
+	check("POST", `{"replace_only":true,"bridges":"`+bridge+`"}`, 200, "pending", true)
+	resp = syncNode("running", diag.ID, details)
+	replacement := resp.TorMaintenance
+	if replacement == nil || !replacement.ReplaceOnly || replacement.Diagnose || replacement.Bridges != bridge || resp.TorWebTunnel != nil {
+		t.Fatal("incorrect replacement delivery")
+	}
+	if syncNode("installing", replacement.ID, details).TorMaintenance != nil {
+		t.Fatal("replacement replayed")
+	}
 }

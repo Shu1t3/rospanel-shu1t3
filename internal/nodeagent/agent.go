@@ -981,7 +981,17 @@ func (a *Agent) syncLoop(ctx context.Context) {
 		// batch (that's what AckReport means), so clearing it here avoids re-sending
 		// it and losing nothing if the process restarts for an update.
 		a.settleReport(resp.AckReport, resp.QuotaLeft)
-		if cmd := resp.TorWebTunnel; cmd != nil {
+		if cmd := resp.TorMaintenance; cmd != nil {
+			if cmd.ID != "" && cmd.ID != a.torAck {
+				a.torAck = cmd.ID
+				switch {
+				case cmd.Diagnose && !cmd.ReplaceOnly && cmd.Bridges == "":
+					a.tor.StartDiagnostics(ctx, a.interruptWait)
+				case cmd.ReplaceOnly && !cmd.Diagnose && cmd.Bridges != "":
+					a.tor.ReplaceBridges(ctx, cmd.Bridges, a.interruptWait)
+				}
+			}
+		} else if cmd := resp.TorWebTunnel; cmd != nil {
 			if cmd.ID != "" && cmd.ID != a.torAck && cmd.Bridges != "" {
 				a.torAck = cmd.ID
 				a.tor.StartWithBridges(ctx, cmd.Bridges, a.interruptWait)
@@ -1239,13 +1249,9 @@ func (a *Agent) buildSyncRequest() nodeapi.SyncRequest {
 	_ = a.turn.Retry() // still failing is reported below, as TurnDown
 	conns, connsMore := a.takeConns(connsChunkMax)
 	torState := a.tor.Status()
-	mode, bootstrap := a.tor.Details()
-	details := &nodeapi.TorDetails{WebTunnelSupported: true, Mode: mode}
-	if bootstrap >= 0 {
-		details.Bootstrap = &bootstrap
-	}
+	details := nodeapi.ReadTorDetails(&a.tor, torState)
 	req := nodeapi.SyncRequest{
-		TorDetails:        details,
+		TorDetails:        &details,
 		TorState:          torState,
 		TorAck:            a.torAck,
 		ReverseChainGuard: ipblock.CanEnforce(),

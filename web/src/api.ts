@@ -3663,7 +3663,25 @@ export interface InboundCatalog {
 
 export const getInboundCatalog = () => api<InboundCatalog>('api/inbounds/catalog')
 
+export interface TorDiagnostics {
+  checked_at?: number
+  bootstrap?: number
+  exit?: 'ok' | 'failed' | 'stopped'
+  exit_ip?: string
+  latency_ms?: number
+  apparmor?: 'exec' | 'mountinfo' | 'denied' | 'clear' | 'unknown'
+  bridges?: {
+    state: 'ok' | 'dns' | 'tcp' | 'tls' | 'blocked' | 'timeout' | 'dns_timeout' | 'tcp_timeout' | 'tls_timeout'
+    latency_ms?: number
+  }[]
+}
+
 export interface TorStatus {
+  diagnostics_supported?: boolean
+  diagnosing?: boolean
+  diagnostics?: TorDiagnostics
+  lock_pid?: number
+  lock_paused?: boolean
   install_command: string
   webtunnel_command: string
   webtunnel_supported: boolean
@@ -3675,10 +3693,16 @@ export interface TorStatus {
 export const getTorStatus = (serverId: number) =>
   api<TorStatus>(`api/servers/${serverId}/tor`)
 
-export const installTor = (serverId: number, bridges?: string) =>
+export const diagnoseTor = (serverId: number) =>
   api<TorStatus>(`api/servers/${serverId}/tor`, {
     method: 'POST',
-    body: bridges === undefined ? undefined : JSON.stringify({ bridges }),
+    body: JSON.stringify({ diagnose: true }),
+  })
+
+export const installTor = (serverId: number, bridges?: string, replaceOnly = false) =>
+  api<TorStatus>(`api/servers/${serverId}/tor`, {
+    method: 'POST',
+    body: bridges === undefined ? undefined : JSON.stringify({ bridges, replace_only: replaceOnly || undefined }),
   })
 
 export const listInbounds = (serverId: number) =>

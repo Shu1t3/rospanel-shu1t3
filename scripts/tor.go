@@ -49,18 +49,18 @@ func RunCLI(params []string) error {
 		args = append(args, "--check")
 	case len(params) == 1 && params[0] == "install":
 		// No arguments means preserve the current transport.
-	case len(params) == 2 && params[0] == "install" && params[1] == "--webtunnel":
+	case len(params) == 2 && params[0] == "install" && (params[1] == "--webtunnel" || params[1] == "--replace-bridges"):
 		info, err := os.Stdin.Stat()
 		if err != nil {
 			return err
 		}
 		if info.Mode()&os.ModeCharDevice != 0 {
-			args = append(args, "--webtunnel-tty")
+			args = append(args, params[1]+"-tty")
 		} else {
-			args = append(args, "--webtunnel")
+			args = append(args, params[1])
 		}
 	default:
-		return errors.New("usage: rospanel tor check | rospanel tor install [--webtunnel]")
+		return errors.New("usage: rospanel tor check | rospanel tor install [--webtunnel | --replace-bridges]")
 	}
 	cmd := exec.Command("/bin/bash", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -76,6 +76,8 @@ type Installer struct {
 	started    time.Time
 	progressAt time.Time
 	progress   int
+	diagnosing bool
+	result     *Diagnostics
 }
 
 // The default Debian unit's PID file may be unreadable inside the node sandbox.
@@ -143,12 +145,13 @@ func (i *Installer) status(host string, probe func() string) string {
 		if host == "absent" && i.state == "failed" {
 			return "failed"
 		}
-		i.state, i.pid, i.checked = "", "", time.Time{}
+		i.state, i.pid, i.checked, i.result = "", "", time.Time{}, nil
 		return host
 	}
 	if time.Since(i.checked) >= 15*time.Second {
 		pid := probe()
 		if pid != i.pid || i.state == "" || pid == "" {
+			i.result = nil
 			i.state = "running"
 			if pid == "" || pid == "0" {
 				i.state = "stopped"
@@ -166,6 +169,18 @@ func (i *Installer) Start(ctx context.Context, onDone ...func()) string {
 }
 
 func (i *Installer) StartWithBridges(ctx context.Context, bridges string, onDone ...func()) string {
+	return i.setup(ctx, bridges, false, onDone...)
+}
+
+// ReplaceBridges never upgrades packages or converts direct Tor to WebTunnel.
+func (i *Installer) ReplaceBridges(ctx context.Context, bridges string, onDone ...func()) string {
+	if bridges == "" {
+		return "failed"
+	}
+	return i.setup(ctx, bridges, true, onDone...)
+}
+
+func (i *Installer) setup(ctx context.Context, bridges string, replace bool, onDone ...func()) string {
 	if bridges != "" {
 		canonical, err := ParseBridges(bridges)
 		if err != nil {
@@ -173,7 +188,7 @@ func (i *Installer) StartWithBridges(ctx context.Context, bridges string, onDone
 		}
 		bridges = canonical
 	}
-	return i.start(ctx, hostStatus(), func(ctx context.Context) error { return install(ctx, bridges) }, servicePID, onDone...)
+	return i.start(ctx, hostStatus(), func(ctx context.Context) error { return install(ctx, bridges, replace) }, servicePID, onDone...)
 }
 
 func (i *Installer) start(ctx context.Context, host string, run func(context.Context) error, probe func() string, onDone ...func()) string {
@@ -185,6 +200,10 @@ func (i *Installer) start(ctx context.Context, host string, run func(context.Con
 	if host == "unsupported" || host == "external" {
 		return host
 	}
+	if i.diagnosing {
+		return i.state
+	}
+	i.result = nil
 	i.state = "installing"
 	i.started = time.Now()
 	i.progressAt = time.Time{}
@@ -214,10 +233,10 @@ func (i *Installer) start(ctx context.Context, host string, run func(context.Con
 // RosPanel's own service has ProtectSystem=strict. Use a named, time-limited
 // transient unit so apt can write without changing the panel's sandbox.
 // Bridge data travels through stdin, separate from the fixed bash program.
-func install(ctx context.Context, bridges string) error {
+func install(ctx context.Context, bridges string, replace bool) error {
 	args := []string{"--unit=rospanel-install-tor.service",
 		"--pipe", "--wait", "--collect", "--property=RuntimeMaxSec=600", "--setenv=DEBIAN_FRONTEND=noninteractive"}
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", append(args, installerArgs(bridges != "")...)...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", append(args, installerArgs(bridges != "", replace)...)...)
 	cmd.Stdin = io.MultiReader(strings.NewReader(script), strings.NewReader("\x00"), strings.NewReader(bridges))
 	cmd.WaitDelay = time.Second
 	return cmd.Run()
@@ -226,9 +245,11 @@ func install(ctx context.Context, bridges string) error {
 // Passing the installer itself in argv lets systemd expand shell variables.
 // Read exactly the trusted prefix from the pipe as code. The remaining bytes
 // are consumed as data by read_bridges, never as part of the program.
-func installerArgs(webTunnel bool) []string {
+func installerArgs(webTunnel, replace bool) []string {
 	program := `IFS= read -r -d '' installer && exec /bin/bash -c "$installer" rospanel-tor`
-	if webTunnel {
+	if replace {
+		program += " --replace-bridges"
+	} else if webTunnel {
 		program += " --webtunnel"
 	}
 	return []string{"/bin/bash", "-c", program}

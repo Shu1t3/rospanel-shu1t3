@@ -117,3 +117,39 @@ func TestManualCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestTorDiagnosticLifetime(t *testing.T) {
+	var i Installer
+	pid := func() string { return "17" }
+	if i.status("managed", pid) != "running" {
+		t.Fatal("missing service")
+	}
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	run := func(ctx context.Context) Diagnostics {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("unbounded check")
+		}
+		close(started)
+		<-release
+		return Diagnostics{Exit: "ok", ExitIP: "8.8.8.8", LatencyMS: 42}
+	}
+	i.startDiagnostics(t.Context(), run, pid, func() { close(done) })
+	<-started
+	i.startDiagnostics(t.Context(), run, pid)
+	if busy, d := i.DiagnosticStatus(); !busy || d != nil {
+		t.Fatal("missing in-progress state")
+	}
+	if state := i.start(t.Context(), "managed", func(context.Context) error { t.Error("concurrent install"); return nil }, pid); state != "running" {
+		t.Fatal(state)
+	}
+	close(release)
+	<-done
+	if busy, d := i.DiagnosticStatus(); busy || d == nil || d.CheckedAt == 0 || d.LatencyMS != 42 || i.status("managed", pid) != "ready" {
+		t.Fatal("missing result")
+	}
+	i.checked = time.Time{}
+	i.status("managed", func() string { return "18" })
+	if _, d := i.DiagnosticStatus(); d != nil {
+		t.Fatal("old exit after restart")
+	}
+}
