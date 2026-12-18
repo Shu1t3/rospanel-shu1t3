@@ -23,6 +23,7 @@ import {
   setUserEnabled,
   setUserMailing,
   setUserLimits,
+  setPersonalSpeed,
   setUserPlan,
   setUserGroups,
   listGroups,
@@ -30,6 +31,7 @@ import {
   type DailyPoint,
   type DeviceList,
   type Group,
+  type SubClient,
   type TariffPlan,
   type User,
 } from './api'
@@ -55,7 +57,7 @@ import {
   termModes,
   unixToLocalDate,
 } from './format'
-import { useShowMore } from './hooks'
+
 import { HtmlEditor } from './HtmlEditor'
 import { useMessageHooks } from './messageHooks'
 import { errMessage, notifyError, notifySuccess } from './notify'
@@ -64,6 +66,9 @@ import { NodeTrafficSplit } from './NodeTrafficSplit'
 import { ABUSE_WINDOW_DAYS, AbuseList } from './AbuseList'
 import { UserEventsModal } from './UserEventsModal'
 import { AWGKeysPanel } from './AWGKeysPanel'
+import { UserLaneSplit, useUserClients } from './UserUsage'
+import { HWIDDevicesModal } from './HWIDDevicesModal'
+import { IPDevicesModal } from './IPDevicesModal'
 import { inPanelTz } from './tz'
 import {
   Button,
@@ -134,6 +139,14 @@ function planSelectData(plans: TariffPlan[], user: User) {
 // StateRow is one fact about the account: what it is on the left, muted; what it
 // says on the right, mono when it is a number. Rows divide; they are not boxed.
 // One read-only fact about the account, in the row shape the settings screens use.
+// DevTab is which list the Devices card shows: the addresses the account connects
+// from (each carrying the apps that refreshed the subscription from it), or the
+// installs bound by HWID. The two are different axes, so they stay two tabs.
+type DevTab = 'ip' | 'hwid'
+
+// IP_PAGE is how many addresses the card lists before "show more".
+const IP_PAGE = 5
+
 function StateRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <SettingRow
@@ -174,6 +187,14 @@ export function UserDetail({
   const [plans, setPlans] = useState<TariffPlan[]>([])
   const [tgLink, setTgLink] = useState<{ url: string; mins: number } | null>(null)
   const [eventsOpen, setEventsOpen] = useState(false)
+  const [devicesOpen, setDevicesOpen] = useState(false)
+  const [ipPage, setIpPage] = useState(IP_PAGE)
+  // The address table: everything the card's short rows leave out.
+  const [ipDetailsOpen, setIpDetailsOpen] = useState(false)
+  const [devTabPicked, setDevTab] = useState<DevTab>('ip')
+  const clients = useUserClients(user?.id ?? 0)
+  // HWID is not a tab while binding is off: a pick of it falls back to addresses.
+  const devTab: DevTab = devTabPicked === 'hwid' && !bound?.enabled ? 'ip' : devTabPicked
   const [msgOpen, setMsgOpen] = useState(false)
   const hooks = useMessageHooks()
   // The bot delivers to a linked chat; anyone else hears it through the external
@@ -231,6 +252,19 @@ export function UserDetail({
     setGroupQuery('')
     resetLimitDraft()
   }, [user])
+
+  // A different user is a different card: whatever the previous one had loaded must
+  // not sit under the new name while the requests are in flight. Keyed on the id, not
+  // on the object, so a refreshed copy of the same user keeps the open tab and list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the id is the trigger; the body only resets state
+  useEffect(() => {
+    setConns([])
+    setBound(null)
+    setDevTab('ip')
+    setDevicesOpen(false)
+    setIpDetailsOpen(false)
+    setIpPage(IP_PAGE)
+  }, [userId])
 
   useEffect(() => {
     setHappLink('')
@@ -328,12 +362,30 @@ export function UserDetail({
   const chart = series.map((p) => ({ day: p.day.slice(5), up: p.up, down: p.down }))
   const fail = (e: unknown) => notifyError(errMessage(e))
 
-  // A cap set through the API may not be one of the presets; keep it in the list so
-  // the select shows what the user actually has instead of falling back to the first
-  // option (which would read as "unlimited").
-  const speedData = speedLimitOptions().some((o) => o.value === dSpeedLimit)
-    ? speedLimitOptions()
-    : [...speedLimitOptions(), { value: dSpeedLimit, label: fmtSpeed(Number(dSpeedLimit)) }]
+  const speedChanged = Number(dSpeedLimit) !== (user?.speed_override ?? 0)
+  const groupCap = groupSpeedCap(user?.groups)
+  const planSpeed = plans.find((plan) => String(plan.id) === dPlan)?.speed_limit
+  const autoSpeed = groupCap?.kbps ?? planSpeed ?? 0
+  const speedData = speedLimitOptions().map((option) =>
+    option.value === '0'
+      ? { ...option, label: t('userDetail.speedAuto', { speed: fmtSpeed(autoSpeed) }) }
+      : option,
+  )
+
+  const used = user ? user.used_up + user.used_down : 0
+  const limit = user?.data_limit ?? 0
+  const percent = limit > 0 ? Math.floor((used / limit) * 1000) / 10 : 0
+
+  async function resetTraffic() {
+    if (!user || !canManage) return
+    const ok = await confirm({
+      title: t('userDetail.resetTrafficTitle'),
+      body: t('userDetail.resetTrafficBody', { name: user.name }),
+      confirmLabel: t('usersPanel.reset'),
+      danger: true,
+    })
+    if (ok) resetUserTraffic(user.id).then(onChanged).catch(fail)
+  }
 
   const quotaData = user
     ? quotaOptions().some((o) => o.value === dLimitGb)
@@ -352,21 +404,11 @@ export function UserDetail({
     setDLimitGb(user && user.data_limit ? String(user.data_limit / (1024 * 1024 * 1024)) : '0')
     setDDeviceLimit(String(user?.device_limit ?? 0))
     setDHWIDLimit(String(user?.hwid_limit ?? 0))
-    setDSpeedLimit(String(user?.speed_limit ?? 0))
+    setDSpeedLimit(String(user?.speed_override ?? 0))
     setDReset(user?.reset_period || 'none')
   }
 
   const planManaged = billingOn && dPlan !== '0'
-  // A group that sets a speed cap overrides the one below, whatever the tariff says —
-  // unless a blocklist throttle is stricter, which nothing loosens.
-  const groupCapRaw = groupSpeedCap(user?.groups)
-  const throttledBelow =
-    !!user &&
-    user.abuse_action === 'throttle' &&
-    user.speed_limit > 0 &&
-    !!groupCapRaw &&
-    user.speed_limit < groupCapRaw.kbps
-  const groupCap = throttledBelow ? null : groupCapRaw
   // Whether the account is waiting for its first connection right now, and what the
   // draft says its term should be.
   const heldNow = !!user && user.expire_at === 0 && (user.hold_seconds ?? 0) > 0
@@ -382,13 +424,12 @@ export function UserDetail({
 
   const limitsDirty =
     user != null &&
-    (dPlan !== String(user.plan_id || 0) ||
+    (speedChanged || dPlan !== String(user.plan_id || 0) ||
       (!planManaged &&
         (termDirty ||
           gbToBytes(Number(dLimitGb)) !== user.data_limit ||
           Number(dDeviceLimit) !== (user.device_limit ?? 0) ||
           Number(dHWIDLimit) !== (user.hwid_limit ?? 0) ||
-          Number(dSpeedLimit) !== (user.speed_limit ?? 0) ||
           dReset !== (user.reset_period || 'none'))))
 
   // Order matters: applying a tariff overwrites the quota, the device cap and the
@@ -400,6 +441,7 @@ export function UserDetail({
     try {
       const planChanged = dPlan !== String(user.plan_id || 0)
       if (planChanged) await setUserPlan(user.id, Number(dPlan))
+      if (dPlan !== '0' && speedChanged) await setPersonalSpeed(user.id, Number(dSpeedLimit))
       if (dPlan === '0') {
         // The term only when it was edited: an untouched one is left to the server,
         // which may know better by now. A hold goes with no date, a date with no hold.
@@ -408,8 +450,7 @@ export function UserDetail({
           device_limit: Number(dDeviceLimit),
           // Only when changed: the server reads a speed it is sent as the operator
           // overruling a blocklist throttle, and a quota save is not that.
-          speed_limit:
-            Number(dSpeedLimit) !== (user.speed_limit ?? 0) ? Number(dSpeedLimit) : undefined,
+          speed_limit: speedChanged ? Number(dSpeedLimit) : undefined,
           // Also after a move off a tariff: that write reset it, and the form still
           // shows the number it had.
           hwid_limit:
@@ -528,11 +569,25 @@ export function UserDetail({
   // server's device count does.
   const deviceConns = conns.filter((c) => !c.tunnel)
   const activeConnCount = user ? deviceConns.filter((c) => isOnline(c.last_seen)).length : 0
+  // Which installs last refreshed the subscription from each address. The address is
+  // the one a fetch came from, not the one the tunnel uses (a phone fetches over
+  // Wi-Fi and tunnels over mobile), so a chip is a hint about who is behind the IP.
+  // Installs whose address is gone from the list (an old fetch, a row recorded before
+  // the address was kept) get a group of their own under it.
+  const clientsByIP = new Map<string, SubClient[]>()
+  const clientsWithoutAddress: SubClient[] = []
+  for (const c of clients) {
+    if (c.ip && deviceConns.some((k) => k.ip === c.ip)) {
+      clientsByIP.set(c.ip, [...(clientsByIP.get(c.ip) ?? []), c])
+    } else {
+      clientsWithoutAddress.push(c)
+    }
+  }
   // Devices are the longest list in the card (the server hands over up to 20 IPs) and
   // sit between two sections the operator scrolls to, so only the most recent few are
-  // open by default. Keyed on the user so reopening the card for someone else starts
-  // collapsed again.
-  const devices = useShowMore(conns, { first: 5, resetKey: user?.id })
+  // open by default. Which apps are behind an address is the "Подробнее" table's job.
+  const ipRows = conns.slice(0, Math.min(ipPage, conns.length))
+  const ipRest = conns.length - ipRows.length
 
   return (
     <>
@@ -617,15 +672,7 @@ export function UserDetail({
             </IconButton>
             <IconButton
               title={t('usersPanel.resetTraffic')}
-              onClick={async () => {
-                const ok = await confirm({
-                  title: t('userDetail.resetTrafficTitle'),
-                  body: t('userDetail.resetTrafficBody', { name: user.name }),
-                  confirmLabel: t('usersPanel.reset'),
-                  danger: true,
-                })
-                if (ok) resetUserTraffic(user.id).then(onChanged).catch(fail)
-              }}
+              onClick={resetTraffic}
             >
               <IconRestart />
             </IconButton>
@@ -722,7 +769,7 @@ export function UserDetail({
               />
             </StateRow>
             <StateRow label={t('usersPanel.colTraffic')}>
-              <Mono>{fmtQuota(user.used_up + user.used_down, user.data_limit)}</Mono>
+              <Mono>{fmtQuota(used, limit)}</Mono>
             </StateRow>
             <StateRow label={t('usersPanel.colExpires')}>
               <Mono>{fmtTerm(user.expire_at, user.hold_seconds)}</Mono>
@@ -758,130 +805,159 @@ export function UserDetail({
           </Panel>
           </ReadOnly>
 
-          {/* 4. Devices: the addresses the account connects from, always. A router or
-                 any client that sends no HWID shows up only here, so this list must not
-                 give way to the bound installs below. */}
+          {/* 4. Devices, in one card: the addresses the account connects from (always —
+                 a router or any client that sends no HWID shows up only there), the
+                 installs bound by HWID when binding is on, and the apps that fetch the
+                 subscription. */}
           <Panel
-            title={t('userDetail.devices')}
+            title={t('userDetail.devicesAll')}
             aside={
-              <span className="text-xs text-ink-muted">
-                {user.ip_limit > 0
-                  ? t('userDetail.activeOfLimit', {
-                      active: activeConnCount,
-                      limit: user.ip_limit,
-                      total: deviceConns.length,
-                    })
-                  : t('userDetail.activeTotal', {
-                      active: activeConnCount,
-                      total: deviceConns.length,
-                    })}
-              </span>
+              <SegmentedControl
+                size="xs"
+                nav
+                value={devTab}
+                onChange={(v) => setDevTab(v as DevTab)}
+                data={[
+                  { value: 'ip', label: `IP · ${deviceConns.length}` },
+                  ...(bound?.enabled
+                    ? [{ value: 'hwid', label: `HWID · ${bound.devices.length}` }]
+                    : []),
+                ]}
+              />
             }
           >
-            {conns.length === 0 ? (
-              <p className="px-3.5 py-3 text-xs text-ink-muted">
-                {t('userDetail.noConnections')}
-              </p>
-            ) : (
+            {devTab === 'ip' && (
               <>
-                {devices.shown.map((c) => (
-                  <div
-                    key={c.ip}
-                    className={cn(
-                      'flex items-center justify-between gap-3 border-b border-gray-100 px-3.5 py-2.5 last:border-0',
-                      c.banned && 'bg-gray-50',
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
+                <div className="flex min-h-9 items-center justify-between gap-2 border-b border-gray-100 px-3.5 py-1.5">
+                  <span className="text-xs text-ink-muted">
+                    {user.ip_limit > 0
+                      ? t('userDetail.activeOfLimit', {
+                          active: activeConnCount,
+                          limit: user.ip_limit,
+                          total: deviceConns.length,
+                        })
+                      : t('userDetail.activeTotal', {
+                          active: activeConnCount,
+                          total: deviceConns.length,
+                        })}
+                  </span>
+                  {conns.length > 0 && (
+                    <Button variant="subtle" size="xs" nav onClick={() => setIpDetailsOpen(true)}>
+                      {t('userDetail.devDetails')}
+                    </Button>
+                  )}
+                </div>
+                {conns.length === 0 ? (
+                  <p className="px-3.5 py-3 text-xs text-ink-muted">
+                    {t('userDetail.noConnections')}
+                  </p>
+                ) : (
+                  <>
+                    {ipRows.map((c) => (
+                      <div
+                        key={c.ip}
                         className={cn(
-                          'size-1.5 shrink-0 rounded-full',
-                          c.banned
-                            ? 'bg-gray-300'
-                            : isOnline(c.last_seen)
-                              ? 'bg-success'
-                              : 'bg-gray-400',
+                          'border-b border-gray-100 px-3.5 py-2.5 last:border-0',
+                          c.banned && 'bg-gray-50',
                         )}
-                      />
-                      <Mono
-                        className={cn('truncate text-xs', c.banned ? 'text-ink-muted' : 'text-ink')}
                       >
-                        {c.ip}
-                      </Mono>
-                      {c.tunnel && (
-                        <span className="shrink-0 text-[11px] text-ink-muted">
-                          {c.tunnel_via?.length ? c.tunnel_via.join(' · ') : t('userDetail.tunnelConn')}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <Mono
-                        className="text-[11px] text-ink-muted"
-                        title={`${t('userDetail.lastConnect')}\n${t('userDetail.approxHint', {
-                          time: fmtDuration(c.approx_seconds),
-                          count: c.count,
-                        })}`}
-                      >
-                        {fmtLastSeen(c.last_seen)}
-                      </Mono>
-                      {/* One slot on every row, button or not, so the rows keep one
-                          height and the times one column; the negative margin keeps the
-                          button from making its row taller than a row of text. */}
-                      {canBan && (
-                        <span className="-my-1 flex size-6 shrink-0 items-center justify-center">
-                          {c.banned ? (
-                            <IconButton
-                              compact
-                              disabled={banBusy !== null}
-                              title={t('userDetail.unban')}
-                              onClick={() => unbanConn(c.ip)}
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                'size-1.5 shrink-0 rounded-full',
+                                c.banned
+                                  ? 'bg-gray-300'
+                                  : isOnline(c.last_seen)
+                                    ? 'bg-success'
+                                    : 'bg-gray-400',
+                              )}
+                            />
+                            <Mono
+                              className={cn('truncate text-xs', c.banned ? 'text-ink-muted' : 'text-ink')}
                             >
-                              <IconUnlock size={16} />
-                            </IconButton>
-                          ) : (
-                            c.can_ban && (
-                              <IconButton
-                                compact
-                                color="red"
-                                disabled={banBusy !== null}
-                                title={t('userDetail.ban')}
-                                onClick={() => banConn(c.ip)}
-                              >
-                                <IconBan size={16} />
-                              </IconButton>
-                            )
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                ))}
-                {devices.rest > 0 && (
-                  <div className="px-3.5 py-2">
-                    <ShowMore rest={devices.rest} onClick={devices.showMore} />
-                  </div>
+                              {c.ip}
+                            </Mono>
+                            {c.tunnel && (
+                              <span className="shrink-0 text-[11px] text-ink-muted">
+                                {c.tunnel_via?.length ? c.tunnel_via.join(' · ') : t('userDetail.tunnelConn')}
+                              </span>
+                            )}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            <Mono
+                              className="text-[11px] text-ink-muted"
+                              title={`${t('userDetail.lastConnect')}\n${t('userDetail.approxHint', {
+                                time: fmtDuration(c.approx_seconds),
+                                count: c.count,
+                              })}`}
+                            >
+                              {fmtLastSeen(c.last_seen)}
+                            </Mono>
+                            {/* One slot on every row, button or not, so the rows keep one
+                                height and the times one column; the negative margin keeps the
+                                button from making its row taller than a row of text. */}
+                            {canBan && (
+                              <span className="-my-1 flex size-6 shrink-0 items-center justify-center">
+                                {c.banned ? (
+                                  <IconButton
+                                    compact
+                                    disabled={banBusy !== null}
+                                    title={t('userDetail.unban')}
+                                    onClick={() => unbanConn(c.ip)}
+                                  >
+                                    <IconUnlock size={16} />
+                                  </IconButton>
+                                ) : (
+                                  c.can_ban && (
+                                    <IconButton
+                                      compact
+                                      color="red"
+                                      disabled={banBusy !== null}
+                                      title={t('userDetail.ban')}
+                                      onClick={() => banConn(c.ip)}
+                                    >
+                                      <IconBan size={16} />
+                                    </IconButton>
+                                  )
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                    {ipRest > 0 && (
+                      <div className="px-3.5 py-2">
+                        <ShowMore rest={ipRest} onClick={() => setIpPage((n) => n + 20)} />
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}
-          </Panel>
-
-          {/* 4b. Bound installs, when HWID binding is on: the apps that fetched the
-                 subscription with an HWID, each of which can be unbound. */}
-          {bound?.enabled && (
-            <ReadOnly when={!canManage}>
-            <Panel
-              title={t('userDetail.boundDevices')}
-              aside={
-                <span className="text-xs text-ink-muted">
-                  {bound.limit > 0
-                    ? t('userDetail.boundOfLimit', {
-                        count: bound.devices.length,
-                        limit: bound.limit,
-                      })
-                    : t('userDetail.boundTotal', { count: bound.devices.length })}
-                </span>
-              }
-            >
+            {devTab === 'hwid' && bound?.enabled && (
+              <ReadOnly when={!canManage}>
+                <div className="flex min-h-9 items-center justify-between gap-2 border-b border-gray-100 px-3.5 py-1.5">
+                  <span className="text-xs text-ink-muted">
+                    {bound.limit > 0
+                      ? t('userDetail.boundOfLimit', {
+                          count: bound.devices.length,
+                          limit: bound.limit,
+                        })
+                      : t('userDetail.boundTotal', { count: bound.devices.length })}
+                  </span>
+                  {bound.devices.length > 0 && (
+                    <span className="flex items-center gap-1">
+                      <Button variant="subtle" size="xs" nav onClick={() => setDevicesOpen(true)}>
+                        {t('userDetail.devDetails')}
+                      </Button>
+                      <Button variant="subtle" color="red" size="xs" onClick={() => unbindDevice()}>
+                        {t('userDetail.unbindAll')}
+                      </Button>
+                    </span>
+                  )}
+                </div>
               {bound.devices.length === 0 ? (
                 <p className="px-3.5 py-3 text-xs text-ink-muted">
                   {t('userDetail.noBoundDevices')}
@@ -922,16 +998,9 @@ export function UserDetail({
                   )
                 })
               )}
-              {bound.devices.length > 0 && (
-                <div className="border-t border-gray-100 px-3.5 py-2">
-                  <Button variant="subtle" color="red" size="xs" onClick={() => unbindDevice()}>
-                    {t('userDetail.unbindAll')}
-                  </Button>
-                </div>
-              )}
-            </Panel>
-            </ReadOnly>
-          )}
+              </ReadOnly>
+            )}
+          </Panel>
 
           {/* 4c. AmneziaWG keys, one per device beyond the main one. */}
           <AWGKeysPanel userId={user.id} userName={user.name} canManage={canManage} />
@@ -999,7 +1068,33 @@ export function UserDetail({
                   disabled={planManaged}
                 />
               }
-            />
+            >
+              {limit > 0 && (
+                <div className="flex flex-col gap-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 tabular-nums">
+                    <span>{t('userDetail.quotaUsed', { value: fmtQuota(used, limit) })}</span>
+                    <Mono>{percent}%</Mono>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-gray-200">
+                    <div
+                      className={used >= limit ? 'h-full bg-warning' : 'h-full bg-brand-600'}
+                      style={{ width: `${Math.min(percent, 100)}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-x-2">
+                    <span className="text-ink-muted">
+                      {t('userDetail.quotaLeft', { value: fmtBytes(Math.max(0, limit - used)) })}
+                    </span>
+                    {canManage && (
+                      <Button variant="subtle" size="xs" onClick={resetTraffic}>
+                        <IconRestart size={14} />
+                        {t('usersPanel.resetTraffic')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </SettingRow>
             <SettingRow
               label={t('userDetail.deviceLimit')}
               hint={t('userDetail.deviceLimitHint')}
@@ -1033,16 +1128,12 @@ export function UserDetail({
             <SettingRow
               label={t('userDetail.speedLimit')}
               hint={
-                groupCap ? (
-                  <span className="text-warning">
-                    {t('userDetail.groupSpeedInForce', {
+                groupCap && dSpeedLimit === '0'
+                  ? t('userDetail.groupSpeedInForce', {
                       name: groupCap.name,
                       speed: fmtSpeed(groupCap.kbps),
-                    })}
-                  </span>
-                ) : (
-                  t('userDetail.speedLimitHint')
-                )
+                    })
+                  : t('userDetail.speedLimitHint')
               }
               field={
                 <CustomizableSelect
@@ -1054,7 +1145,6 @@ export function UserDetail({
                     { factor: 1000, label: t('speed.unitMbit') },
                   ]}
                   onChange={setDSpeedLimit}
-                  disabled={planManaged}
                 />
               }
             />
@@ -1298,17 +1388,6 @@ export function UserDetail({
           </Panel>
           </ReadOnly>
 
-          <Panel
-            title={t('stats.blocklistMatches')}
-            aside={
-              <span className="text-xs text-ink-muted">
-                {t('stats.window', { count: ABUSE_WINDOW_DAYS })}
-              </span>
-            }
-          >
-            <AbuseList userId={user.id} first={5} />
-          </Panel>
-
           <Panel title={t('userDetail.traffic')} pad bodyClassName="flex flex-col gap-3">
             <SegmentedControl fullWidth value={range} onChange={setRange} data={ranges()} />
             {chart.length === 0 ? (
@@ -1321,8 +1400,24 @@ export function UserDetail({
                   from={localDay(Number(range) - 1)}
                   to={localDay(0)}
                 />
+                <UserLaneSplit
+                  userId={user.id}
+                  from={localDay(Number(range) - 1)}
+                  to={localDay(0)}
+                />
               </>
             )}
+          </Panel>
+
+          <Panel
+            title={t('stats.blocklistMatches')}
+            aside={
+              <span className="text-xs text-ink-muted">
+                {t('stats.window', { count: ABUSE_WINDOW_DAYS })}
+              </span>
+            }
+          >
+            <AbuseList userId={user.id} first={5} />
           </Panel>
 
         </div>
@@ -1346,6 +1441,35 @@ export function UserDetail({
         open={extendOpen}
         onClose={() => setExtendOpen(false)}
         onChanged={onChanged}
+      />
+    )}
+
+    {user && (
+      <IPDevicesModal
+        open={ipDetailsOpen}
+        onClose={() => setIpDetailsOpen(false)}
+        userName={user.name}
+        conns={conns}
+        clientsByIP={clientsByIP}
+        withoutAddress={clientsWithoutAddress}
+        limit={user.ip_limit}
+        active={activeConnCount}
+        canBan={canBan}
+        banBusy={banBusy}
+        onBan={banConn}
+        onUnban={unbanConn}
+      />
+    )}
+
+    {user && bound?.enabled && (
+      <HWIDDevicesModal
+        open={devicesOpen}
+        onClose={() => setDevicesOpen(false)}
+        userName={user.name}
+        devices={bound.devices}
+        limit={bound.limit}
+        canManage={canManage}
+        onUnbind={unbindDevice}
       />
     )}
 

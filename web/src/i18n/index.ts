@@ -148,10 +148,7 @@ export function locale(): string {
 // Keys built from identifiers that contain dots must slug them first (see slugKey):
 // i18next reads a dot as nesting, so "user.created" would look for a subtree.
 export function td(key: string, opts?: Record<string, unknown>): string {
-  return (i18n.t as (k: string, o?: Record<string, unknown>) => string)(
-    key,
-    opts,
-  );
+  return i18n.t(key, { defaultValue: key, ...opts });
 }
 
 // slugKey makes a dotted identifier safe to use as one i18next key segment.

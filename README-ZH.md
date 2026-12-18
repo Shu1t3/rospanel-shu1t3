@@ -8,7 +8,7 @@
 
 ![Release](https://img.shields.io/github/v/release/AppsGanin/rospanel?label=版本&sort=semver&color=2ea44f)
 ![Downloads](https://img.shields.io/github/downloads/AppsGanin/rospanel/total?label=下载量&color=6f42c1)
-![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Xray-core](https://img.shields.io/badge/Xray--core-v26.11.9-2b2b2b)
 ![React](https://img.shields.io/badge/UI-React%20%2B%20Vite%20%2B%20Tailwind-61DAFB?logo=react&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-555?logo=linux&logoColor=white)
@@ -298,6 +298,8 @@ Marzban 导出，以及本面板自己的导出总是包含），因此把域名
 按**国家**（使用 Xray 路由所用的同一个 geoip 数据库）和按**网络运营商 / ASN**（使用面板自行下载的免费
 iptoasn 表）统计不同的源 IP；不依赖任何外部服务。
 
+**客户端与协议**。用户卡片里的设备是按连接来源地址列出的，每个地址下面列出从这个地址更新过订阅的应用（名称、版本、平台、设备型号、更新时间），因此能看出地址背后是谁，无论 HWID 绑定是否开启；地址已从连接列表中消失的应用单独成组。卡片同时显示图表时段内用户在每个协议上的活跃时长：Xray 按用户而非按协议统计字节，因此以时间为度量。统计页显示该时段内更新过订阅的用户所用的应用和平台。
+
 **设备限制**。每个用户有两个限制，在用户卡片和套餐中分别设置：**按 IP** 和**按 HWID**。
 每个都可以是*默认*（*设置 → 订阅*中的面板全局值）、*不限*或一个数字。在套餐中加购的设备会同时加到两者上。
 
@@ -331,8 +333,8 @@ iptoasn 表）统计不同的源 IP；不依赖任何外部服务。
 **访问组**决定用户能获得哪些连接：内置通道和自定义入站按服务器勾选，不属于任何组的用户获得全部连接，
 属于多个组的用户获得这些组连接的并集。限制在**服务器端**执行——账户根本不会被添加到禁止的 Xray 入站中
 （而不只是在界面上隐藏），因此无论是订阅还是手工构造的链接，都只能拿到被允许的内容。成员关系可以从两边编辑——
-在用户卡片中和在组本身中——用户所属的组在其卡片和列表中均可见。组还可以设置**限速**：设置后，它优先于成员的套餐限速
-和个人限速（属于多个组的成员取最高值），但不会解除针对可疑流量的限速。授予此类组的套餐会让其用户获得该速度。
+在用户卡片中和在组本身中——用户所属的组在其卡片和列表中均可见。个人**限速**在更换套餐后仍然有效。
+自动模式优先使用最高的组限速，其次使用套餐限速。可疑流量的临时限速仍然有效。
 保存时未勾选任何连接的组不限制访问——相当于只用一个字段定义的速度档位。如果组的连接是自行消失的
 （删除了入站或节点），该组仍会限制其成员，而不是向他们开放全部连接。
 
@@ -711,7 +713,7 @@ rospanel node uninstall [-y]            删除节点服务（保留数据）
 
 唯一的数据来源是 **SQLite**；Xray 配置始终由它生成，并由监管进程应用。Web 面板内嵌在二进制中。
 
-**技术栈**：Go 1.26 · Xray-core · SQLite（modernc，无需 CGO）· React + Vite + Tailwind。
+**技术栈**：Go 1.27 · Xray-core · SQLite（modernc，无需 CGO）· React + Vite + Tailwind。
 
 ---
 
