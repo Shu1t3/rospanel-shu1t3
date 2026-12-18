@@ -1,5 +1,35 @@
 # Changelog
 
+## [5.16.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.15.0...v5.16.0) (2026-12-18)
+
+
+### Features
+
+* sync upstream v5.20.0 preserving fork safeguards ([731e2f9](https://github.com/Shu1t3/rospanel-shu1t3/commit/731e2f904a778c6b2c002772cd1bf3bfc6650111))
+* **users:** show quota usage and reset controls and prioritize personal speed caps ([fb89ef0](https://github.com/Shu1t3/rospanel-shu1t3/commit/fb89ef06380dfb0b1b1325cafcc6a9a5242240d3))
+
+
+### Bug Fixes
+
+* **abuse:** ignore private, reserved and FakeIP destinations in reputation feeds ([f9f4545](https://github.com/Shu1t3/rospanel-shu1t3/commit/f9f454585a6573f3f411d8ac70d22d5df23c36d5))
+* **deps:** update Go, x/net and go-jose for security fixes ([5b23fb6](https://github.com/Shu1t3/rospanel-shu1t3/commit/5b23fb669a27d02a939a7ef65af50c2484db6a35))
+
+### Русский
+
+* **Пользователи.** В списке можно выбрать несколько статусов, тегов и групп, а затем отсортировать результат по столбцу. В карточке видны расход и остаток квоты, период сброса и доступные действия для управления лимитами.
+* **Скорость.** Личный лимит сохраняется при смене тарифа. В автоматическом режиме действует наибольший лимит из групп, а при его отсутствии — лимит тарифа. Временное ограничение за подозрительный трафик продолжает действовать.
+* **Устройства и статистика.** Карточка связывает адреса с приложениями, которые обновляли подписку. Адрес запроса может отличаться от адреса подключения. Активность по протоколам измеряется в минутах. В статистике доступна разбивка по приложениям и платформам.
+* **Проверка адресов.** Панель исключает приватные, зарезервированные и FakeIP-адреса из проверок по спискам репутации.
+* **Обновление.** Сохраните резервную копию перед применением миграций SQLite 0152–0154. Сначала обновите мастер, затем агенты для сбора статистики по протоколам. Обновлены зависимости Go и веб-интерфейса, включая SQLite 1.64.0 и gRPC 1.86.0. Сборка использует Go 1.27.5 и Xray-core 26.11.9.
+
+### English
+
+* **Users.** Combine multiple statuses, tags and groups, then sort the results by column. User details show quota usage, remaining allowance, reset period and controls.
+* **Speed limits.** A personal cap survives plan changes. Automatic mode uses the highest applicable group cap, falling back to the plan cap. Temporary abuse throttles still apply.
+* **Devices and statistics.** User details associate addresses with apps that refreshed a subscription. The refresh address can differ from the tunnel address. Protocol activity is measured in minutes. Statistics now break down clients by app and platform.
+* **Address checks.** Reputation checks exclude private, reserved and FakeIP destinations.
+* **Upgrade.** Back up your data before SQLite migrations 0152–0154 run. Upgrade the master first, then the agents for per-protocol activity reporting. Go and web dependencies include SQLite 1.64.0 and gRPC 1.86.0. The build uses Go 1.27.5 and Xray-core 26.11.9.
+
 ## [5.15.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.14.0...v5.15.0) (2026-12-14)
 
 
