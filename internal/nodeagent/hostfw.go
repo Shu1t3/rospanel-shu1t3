@@ -15,6 +15,10 @@ import (
 // public inbounds of the config it runs, the front on the VLESS port, :80 for ACME,
 // and the tunnel, mieru and relay ports the panel sent.
 func (a *Agent) syncHostFW(data []byte, m nodeapi.NodeMeta, front int) {
+	hostfw.Ensure(nodeFirewallSpec(data, m, front))
+}
+
+func nodeFirewallSpec(data []byte, m nodeapi.NodeMeta, front int) hostfw.Spec {
 	var skip []string
 	if !m.HysteriaEnabled {
 		skip = append(skip, xray.TagHysteria) // up with no users while the lane is off
@@ -41,7 +45,7 @@ func (a *Agent) syncHostFW(data []byte, m nodeapi.NodeMeta, front int) {
 	for _, r := range m.TurnRelays {
 		s.Ports = append(s.Ports, hostfw.UDP(r.Port))
 	}
-	hostfw.Ensure(s)
+	return s
 }
 
 func keepHostFW(ctx context.Context) { hostfw.Keep(ctx, time.Minute) }

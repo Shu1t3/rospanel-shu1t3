@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { AppLogs } from "./AppLogs";
 import { useCan, useIsOwner } from "./role";
-import { getBackupInfo, resetPanel, restartPanel } from "./api";
+import { getBackupHealth, getBackupInfo, resetPanel, restartPanel, runTrialRestore, type TrialRestoreReport } from "./api";
+import { fmtDuration } from "./format";
 import {
   EMPTY_STEP_UP,
   type StepUp,
@@ -11,7 +12,7 @@ import {
   useStepUpDialog,
   useTotpEnabled,
 } from "./stepup";
-import { useFetch } from "./hooks";
+import { useAction, useFetch } from "./hooks";
 import { errMessage, notifyError } from "./notify";
 import {
   BACKUP_ACCEPT,
@@ -21,7 +22,6 @@ import {
   ValidationNote,
 } from "./restore";
 import { Button, cn, Modal, Panel } from "./ui";
-import { MigrationModal } from "./MigrationModal";
 
 /* ----------------------------------------------------------------- icons */
 function IconList() {
@@ -42,13 +42,6 @@ function IconPower() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0" />
-    </svg>
-  );
-}
-function IconTransfer() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17 3v10M21 7l-4-4-4 4M7 21V11M3 17l4 4 4-4" />
     </svg>
   );
 }
@@ -125,6 +118,44 @@ function Row({
 const sqBtn =
   "flex h-11 w-11 items-center justify-center rounded-lg bg-brand-600 text-onaccent transition hover:bg-brand-700";
 
+function LocalBackupCheck() {
+  const { t } = useTranslation();
+  const { data, loaded } = useFetch(getBackupHealth);
+  const [report, setReport] = useState<TrialRestoreReport | null>(null);
+  const { run, busy } = useAction();
+  const check = () => run(async () => {
+    setReport(null);
+    setReport(await runTrialRestore());
+  });
+
+  if (!data) {
+    return <p className="p-4 text-sm text-ink-muted">{loaded ? t("manage.backupStatusError") : t("common.loading")}</p>;
+  }
+  return (
+    <div className="space-y-2 p-4 text-sm">
+      <p className="font-semibold text-ink">{t("manage.totalBackups")} · {data.total_local_backups}</p>
+      {data.total_local_backups > 0 && (
+        <>
+          {data.last_backup_at && (
+            <p className="text-ink-muted">
+              {t("manage.lastBackupDate")} · {new Date(data.last_backup_at).toLocaleString()}
+              {" · "}{data.rpo_seconds ? fmtDuration(data.rpo_seconds) : t("lastSeen.justNow")}
+            </p>
+          )}
+          <p className="text-ink-muted">{t("manage.trialRestoreHint")}</p>
+          <Button size="sm" loading={busy} onClick={check}>{t("manage.btnTrialRestore")}</Button>
+          {report && (
+            <p role="status" className={cn("break-words", report.valid ? "text-success" : "text-danger")}>
+              {report.valid ? t("manage.trialSuccess") : t("manage.trialFailed")}
+              {!report.valid && report.error && <span className="block">{report.error}</span>}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /* --------------------------------------------------------------- card */
 export function ManagementCard() {
   const { t } = useTranslation();
@@ -139,7 +170,6 @@ export function ManagementCard() {
   );
   const [logsOpen, setLogsOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
-  const [migrationOpen, setMigrationOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetCreds, setResetCreds] = useState<StepUp>(EMPTY_STEP_UP);
   const { ask, stepUpNode } = useStepUpDialog();
@@ -233,9 +263,6 @@ export function ManagementCard() {
         {(canBackup || canRestore) && (
           <ManageBtn icon={<IconArchive />} label={t("manage.backups")} onClick={() => setBackupOpen(true)} />
         )}
-        {canBackup && (
-          <ManageBtn icon={<IconTransfer />} label={t("manage.migration")} onClick={() => setMigrationOpen(true)} />
-        )}
         {canUpdate && (
           <ManageBtn
             icon={<IconPower />}
@@ -249,12 +276,6 @@ export function ManagementCard() {
       </Panel>
 
       {logsOpen && <AppLogs onClose={() => setLogsOpen(false)} />}
-
-      <MigrationModal
-        open={migrationOpen}
-        onClose={() => setMigrationOpen(false)}
-        currentDomain={info?.domain}
-      />
 
       {/* Backup & restore */}
       <Modal open={backupOpen} onClose={closeBackup} title={t("manage.backupRestore")}>
@@ -289,6 +310,7 @@ export function ManagementCard() {
               </button>
             </Row>
             )}
+            {canBackup && backupOpen && <LocalBackupCheck />}
           </div>
         ) : (
           <>

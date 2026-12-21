@@ -102,9 +102,11 @@ func main() {
 		case "node":
 			runNode(os.Args[2:])
 		case "candidate":
-			runCandidate(dataDir, os.Args[2:])
-		case "candidate-install":
-			runCandidateInstall(dataDir, os.Args[2:])
+			// Old systemd units keep this argument even after promotion.
+			if len(os.Args) != 2 {
+				log.Fatal("candidate: migration is no longer supported")
+			}
+			runServer(dataDir, true)
 		case "disaster-recover":
 			runDisasterRecover(dataDir, os.Args[2:])
 		case "reset":
@@ -121,7 +123,7 @@ func main() {
 		return
 	}
 
-	runServer(dataDir)
+	runServer(dataDir, false)
 }
 
 // slogHandler writes slog records straight to the configured sinks (stderr,

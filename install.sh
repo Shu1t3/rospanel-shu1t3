@@ -13,6 +13,9 @@
 #
 #   curl -Ls .../install.sh | sudo bash -s -- --join 'https://panel/…/v1/join#<token>'
 #
+# Add --setup-ufw to either installation to set up UFW on a clean host.
+# Without this flag the installer does not change firewall settings.
+#
 # Optional environment variables (all honoured by `rospanel install`):
 #   ROSPANEL_HOST=vpn.example.com     bind a domain (enables ACME TLS)
 #   ROSPANEL_ACME_EMAIL=you@mail.com  contact e-mail for Let's Encrypt
@@ -28,28 +31,19 @@ ASSET=""   # resolved from the host architecture in the preflight checks below
 # --- parse args: --join <url> [--insecure] switches to node mode --------------
 JOIN_URL=""
 JOIN_INSECURE=""
-CANDIDATE_ADDR=""
-MASTER_URL=""
-PAIR_TOKEN=""
+UFW_FLAG=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--join)
 			[ $# -ge 2 ] || die "--join requires a URL (from the panel's Add-node dialog)"
 			JOIN_URL="$2"; shift 2 ;;
 		--join=*)    JOIN_URL="${1#--join=}"; shift ;;
+		--setup-ufw) UFW_FLAG="--setup-ufw"; shift ;;
 		--insecure)  JOIN_INSECURE="--insecure"; shift ;;
-		--candidate)
-			[ $# -ge 2 ] || die "--candidate requires an address (e.g. 1.2.3.4:8080)"
-			CANDIDATE_ADDR="$2"; shift 2 ;;
-		--candidate=*) CANDIDATE_ADDR="${1#--candidate=}"; shift ;;
-		--master)
-			[ $# -ge 2 ] || die "--master requires a master panel URL"
-			MASTER_URL="$2"; shift 2 ;;
-		--master=*) MASTER_URL="${1#--master=}"; shift ;;
-		--pair-token)
-			[ $# -ge 2 ] || die "--pair-token requires a pairing token"
-			PAIR_TOKEN="$2"; shift 2 ;;
-		--pair-token=*) PAIR_TOKEN="${1#--pair-token=}"; shift ;;
+		--candidate|--candidate=*|--master|--master=*|--pair-token|--pair-token=*)
+			# Never turn an old pairing command into an ordinary master install.
+			echo "Master migration is no longer supported." >&2
+			exit 1 ;;
 		*)           shift ;;
 	esac
 done
@@ -92,7 +86,7 @@ fi
 # (/dev/tty) instead. Opening fd 3 on /dev/tty fails when there is no terminal
 # (cron, CI, non-interactive SSH); in that case we skip and serve over IP.
 # Node mode needs no domain prompt (the panel assigns the node its host).
-if [ -z "$JOIN_URL" ] && [ -z "$CANDIDATE_ADDR" ] && [ -z "${ROSPANEL_HOST:-}" ] && { exec 3</dev/tty; } 2>/dev/null; then
+if [ -z "$JOIN_URL" ] && [ -z "${ROSPANEL_HOST:-}" ] && { exec 3</dev/tty; } 2>/dev/null; then
 	printf '%sDomain for the panel%s (leave empty to serve over IP): ' "$BLD" "$RST" >&2
 	read -r answer <&3 || answer=""
 	ROSPANEL_HOST="$(printf '%s' "$answer" | tr -d '[:space:]')"
@@ -124,19 +118,11 @@ chmod +x "$tmp/rospanel"
 # --- node mode: join the panel and install the node service, then stop --------
 if [ -n "$JOIN_URL" ]; then
 	info "installing as a ${BLD}panel-managed node${RST}"
-	"$tmp/rospanel" node install --join "$JOIN_URL" $JOIN_INSECURE \
+	"$tmp/rospanel" node install --join "$JOIN_URL" $JOIN_INSECURE $UFW_FLAG \
 		|| die "node install failed"
 	echo
 	info "${GRN}done${RST} — the node will appear online in the panel shortly"
 	info "logs: ${BLD}journalctl -u rospanel-node -f${RST}"
-	exit 0
-fi
-
-# --- candidate mode: run as master migration candidate in passive mode -------
-if [ -n "$CANDIDATE_ADDR" ]; then
-	info "installing as a ${BLD}master migration candidate${RST}"
-	"$tmp/rospanel" candidate-install --addr "$CANDIDATE_ADDR" --master "$MASTER_URL" --pair-token "$PAIR_TOKEN"
-	info "candidate HTTPS service: ${BLD}systemctl status rospanel${RST}"
 	exit 0
 fi
 
@@ -149,7 +135,7 @@ info "installing systemd service"
 # clock steps during boot. An empty cursor (no prior rospanel journal entries)
 # safely falls back to an unscoped read.
 log_cursor="$(journalctl -u rospanel --no-pager -n 0 --show-cursor 2>/dev/null | sed -n 's/^-- cursor: //p')"
-"$tmp/rospanel" install
+"$tmp/rospanel" install $UFW_FLAG
 
 # --- first-run credentials --------------------------------------------------
 # A fresh boot initialises the DB before it logs the FIRST-RUN block, which can
@@ -162,9 +148,14 @@ if [ -n "$log_cursor" ]; then
 	journal_args+=(--after-cursor="$log_cursor")
 fi
 creds=""
+ready=""
 for ((i = 0; i < 40; i++)); do
-	creds="$(journalctl "${journal_args[@]}" 2>/dev/null | grep -A6 FIRST-RUN || true)"
-	case "$creds" in *Password*) break ;; esac
+	# The normal ready line also mentions FIRST-RUN CREDENTIALS. Only
+	# accept a complete banner from this invocation, never its reminder.
+	logs="$(journalctl "${journal_args[@]}" 2>/dev/null || true)"
+	banner="$(printf '%s\n' "$logs" | grep -F -A6 'FIRST-RUN CREDENTIALS (shown' || true)"
+	case "$banner" in *"Full URL"*Password*) creds="$banner"; break ;; esac
+	case "$logs" in *"startup: ready"*) ready=1; break ;; esac
 	sleep 1
 done
 
@@ -173,6 +164,8 @@ if [ -n "$creds" ]; then
 	printf '%s\n' "$creds"
 	echo
 	info "${GRN}done${RST} — open the ${BLD}Full URL${RST} above and log in"
+elif [ -n "$ready" ]; then
+	info "${GRN}done${RST} — panel is ready. Use the existing panel URL and credentials."
 else
 	# No FIRST-RUN block after ~40s usually means the service didn't reach the
 	# "initializing panel" stage — it's still downloading Xray, stuck on ACME, or
@@ -184,7 +177,7 @@ else
 	info "recent log (the last '${BLD}startup:${RST}' line shows where it stopped):"
 	journalctl -u rospanel --no-pager -n 15 2>/dev/null | sed 's/^/    /'
 	echo
-	info "re-check creds:  ${BLD}journalctl -u rospanel | grep -A6 FIRST-RUN${RST}"
+	info "re-check creds:  ${BLD}journalctl -u rospanel | grep -F -A6 'FIRST-RUN CREDENTIALS (shown'${RST}"
 	info "full log:        ${BLD}journalctl -xeu rospanel${RST}"
 	info "service status:  ${BLD}systemctl status rospanel${RST}"
 fi

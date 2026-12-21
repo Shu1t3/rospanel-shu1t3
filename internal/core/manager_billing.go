@@ -1179,15 +1179,9 @@ func (m *Manager) cancelUserPlan(ctx context.Context, userID int64, lapse bool) 
 	return nil
 }
 
-// SetBillingStandby pauses financial background actions while the master is a standby.
-func (m *Manager) SetBillingStandby(standby bool) { m.billingStandby.Store(standby) }
-
 // EnforceBilling downgrades users whose paid/trial period ended to the free plan.
 // It runs off the background poller, so its audit rows are attributed to the system.
 func (m *Manager) EnforceBilling(now int64) error {
-	if m.billingStandby.Load() || m.IsFenced() {
-		return nil
-	}
 	set, err := m.Settings()
 	if err != nil || !set.BillingEnabled {
 		return nil

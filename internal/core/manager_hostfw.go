@@ -14,13 +14,17 @@ import (
 // they are running right now. Called at the end of every reconcile, which every
 // settings path reaches.
 func (m *Manager) syncHostFW(set *model.Settings, cfg *xray.Config) {
+	hostfw.Ensure(masterFirewallSpec(set, cfg, m.awg != nil && m.awg.Running(), m.turn.Ports()))
+}
+
+func masterFirewallSpec(set *model.Settings, cfg *xray.Config, awgRunning bool, turnPorts []int) hostfw.Spec {
 	var skip []string
 	if !set.HysteriaEnabled {
 		skip = append(skip, xray.TagHysteria)
 	}
 	var s hostfw.Spec
 	s.Ports = append(xray.PublicListeners(cfg, skip...), hostfw.TCP(80), hostfw.TCP(set.VLESSPort))
-	if m.awg != nil && m.awg.Running() {
+	if awgRunning {
 		s.Ports = append(s.Ports, hostfw.UDP(set.AWGPort))
 		s.Forward = append(s.Forward, awg.Iface)
 	}
@@ -32,10 +36,10 @@ func (m *Manager) syncHostFW(set *model.Settings, cfg *xray.Config) {
 	if l := MTProtoListen(set); l.Port > 0 {
 		s.Ports = append(s.Ports, hostfw.TCP(l.Port))
 	}
-	for _, p := range m.turn.Ports() {
+	for _, p := range turnPorts {
 		s.Ports = append(s.Ports, hostfw.UDP(p))
 	}
-	hostfw.Ensure(s)
+	return s
 }
 
 // MieruHostPort is a running mieru listener as a firewall port; none for a lane

@@ -13,14 +13,11 @@ import (
 )
 
 type fakePanel struct {
-	fenced        bool
 	all, outdated int // what the node requests report
 	askedAll      int
 	askedOutdated []string
 	notices       []string
 }
-
-func (p *fakePanel) IsFenced() bool { return p.fenced }
 
 func (p *fakePanel) Location() *time.Location { return time.UTC }
 func (p *fakePanel) RequestAllNodesUpdate() (int, error) {
@@ -209,20 +206,5 @@ func TestLaggingServersReportedOnce(t *testing.T) {
 	}
 	if len(p.notices) != 1 {
 		t.Fatalf("notices = %v, want one", p.notices)
-	}
-}
-
-func TestFencedMasterDoesNotUpdate(t *testing.T) {
-	s, p, st, applied, restarted := newService(t, &updater.Release{Version: "4.1.0", AssetURL: "x", ChecksumURL: "y"}, nil, nil)
-	p.fenced = true
-	s.latest = func(context.Context) (*updater.Release, error) {
-		t.Fatal("release check during cutover")
-		return nil, nil
-	}
-	if got := s.RunOnce(context.Background(), true); got != "fenced" {
-		t.Fatalf("result = %q", got)
-	}
-	if *applied != 0 || *restarted != 0 || p.askedAll != 0 || len(p.notices) != 0 || lastResult(t, st) != "" {
-		t.Fatal("automatic update acted during cutover")
 	}
 }

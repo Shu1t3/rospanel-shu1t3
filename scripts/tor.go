@@ -45,6 +45,9 @@ func ManualWebTunnelCommand(state string) string {
 func RunCLI(params []string) error {
 	args := []string{"-c", script, "rospanel-tor"}
 	switch {
+	case len(params) == 1 && params[0] == "watch-bridges":
+		bridgeHelper()
+		return nil
 	case len(params) == 1 && params[0] == "check":
 		args = append(args, "--check")
 	case len(params) == 1 && params[0] == "install":
@@ -69,10 +72,12 @@ func RunCLI(params []string) error {
 
 // Installer belongs to one host. Its zero value is ready for use.
 type Installer struct {
+	bridges    bridgeMonitor
 	mu         sync.Mutex
 	state      string
 	pid        string
 	checked    time.Time
+	verified   time.Time
 	started    time.Time
 	progressAt time.Time
 	progress   int
@@ -92,15 +97,20 @@ func servicePID() string {
 }
 
 func hostStatus() string {
+	host, _, _ := hostConfig()
+	return host
+}
+
+func hostConfig() (string, string, []byte) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return "unsupported"
+		return "unsupported", "", nil
 	}
 	for _, path := range []string{"/run/systemd/system", "/usr/bin/systemd-run", "/usr/bin/apt-get", "/usr/bin/systemctl", "/bin/bash"} {
 		if _, err := os.Stat(path); err != nil {
-			return "unsupported"
+			return "unsupported", "", nil
 		}
 	}
-	return configStatus("/etc/tor/torrc")
+	return readConfig("/etc/tor/torrc")
 }
 
 func configStatus(path string) string {
@@ -109,35 +119,72 @@ func configStatus(path string) string {
 }
 
 func inspectConfig(path string) (string, string) {
+	state, mode, _ := readConfig(path)
+	return state, mode
+}
+
+// readConfig returns configuration bytes only for a managed WebTunnel profile.
+func readConfig(path string) (string, string, []byte) {
 	stat, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return "absent", ""
+		return "absent", "", nil
 	}
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 34000 {
-		return "external", ""
+		return "external", "", nil
 	}
 	cfg, err := os.ReadFile(path)
 	if err == nil && webTunnelConfig(string(cfg)) {
-		return "managed", "webtunnel"
+		return "managed", "webtunnel", cfg
 	}
 	// Compare with the exact here-document the installer writes.
 	_, rest, _ := strings.Cut(script, "cat <<'TOR'\n")
 	want, _, ok := strings.Cut(rest, "\nTOR\n")
 	if err != nil || !ok || string(cfg) != want+"\n" {
-		return "external", ""
+		return "external", "", nil
 	}
-	return "managed", "direct"
+	return "managed", "direct", nil
 }
 
-// Status only inspects local state. A restart invalidates the last successful
-// exit check. Never contact check.torproject.org on an ordinary agent sync.
-func (i *Installer) Status() string {
-	return i.status(hostStatus(), servicePID)
+// VerificationTTL bounds how long a successful exit check can indicate readiness.
+const VerificationTTL = 10 * time.Minute
+
+// Snapshot reads torrc once. Passive polling never contacts a bridge or exit service.
+type Snapshot struct {
+	BridgeActivity *BridgeActivity
+	State, Mode    string
+	Progress       int
+	Diagnosing     bool
+	Result         *Diagnostics
+	VerifiedAt     int64
+}
+
+func (i *Installer) Snapshot() Snapshot {
+	host, mode, cfg := hostConfig()
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	state := i.statusLocked(host, servicePID)
+	busy, result := i.diagnosticStatusLocked()
+	snap := Snapshot{State: state, Mode: mode, Progress: i.progressLocked(), Diagnosing: busy, Result: result}
+	if state == "ready" {
+		snap.VerifiedAt = i.verified.Unix()
+	}
+	if cfg != nil && (state == "running" || state == "ready" || state == "failed") {
+		snap.BridgeActivity = i.bridges.snapshot(cfg)
+	}
+	return snap
 }
 
 func (i *Installer) status(host string, probe func() string) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	return i.statusLocked(host, probe)
+}
+
+func (i *Installer) statusLocked(host string, probe func() string) string {
+	if i.state == "ready" && time.Since(i.verified) >= VerificationTTL {
+		i.state = "running"
+		i.result = nil
+	}
 	if i.state == "installing" {
 		return i.state
 	}
@@ -220,6 +267,9 @@ func (i *Installer) start(ctx context.Context, host string, run func(context.Con
 		}
 		i.mu.Lock()
 		i.state, i.pid, i.checked = state, pid, time.Now()
+		if state == "ready" {
+			i.verified = i.checked
+		}
 		i.mu.Unlock()
 		for _, done := range onDone {
 			if done != nil {
@@ -255,28 +305,24 @@ func installerArgs(webTunnel, replace bool) []string {
 	return []string{"/bin/bash", "-c", program}
 }
 
-// Details reports the on-disk mode and, during setup only, bootstrapping
-// for the current systemd invocation. Only a verified exit marks Tor ready.
-func (i *Installer) Details() (string, int) {
-	_, mode := inspectConfig("/etc/tor/torrc")
-	i.mu.Lock()
-	defer i.mu.Unlock()
+// progressLocked reports bootstrap only for the current setup attempt.
+func (i *Installer) progressLocked() int {
 	switch i.state {
 	case "ready":
-		return mode, 100
+		return 100
 	case "installing":
 		if time.Since(i.progressAt) >= 3*time.Second {
 			i.progress = bootstrap(i.started)
 			i.progressAt = time.Now()
 		}
-		return mode, i.progress
+		return i.progress
 	case "failed":
 		if !i.progressAt.IsZero() {
-			return mode, i.progress
+			return i.progress
 		}
-		return mode, -1
+		return -1
 	default:
-		return mode, -1
+		return -1
 	}
 }
 

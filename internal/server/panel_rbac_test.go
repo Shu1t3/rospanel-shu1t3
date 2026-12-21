@@ -405,13 +405,13 @@ func TestEveryPanelRouteHasAPermission(t *testing.T) {
 		if strings.HasPrefix(p, "GET /api/telegram") || strings.HasPrefix(p, "POST /api/telegram") {
 			unguarded[p] = true // the bots are the owner's
 		}
-		if strings.Contains(p, "/api/migration/") || strings.Contains(p, "/api/debug/pprof/") {
-			unguarded[p] = true // master migration and pprof are the owner's
+		if strings.Contains(p, "/api/debug/pprof/") {
+			unguarded[p] = true // pprof is the owner's
 		}
 	}
 	// Backups, restore and the factory reset are the owner's too.
 	for _, p := range []string{"POST /api/settings/local-backup", "GET /api/backup", "GET /api/backup/info",
-		"POST /api/backup/inspect", "POST /api/restore", "POST /api/reset"} {
+		"GET /api/backup/status", "POST /api/backup/trial-restore", "POST /api/backup/inspect", "POST /api/restore", "POST /api/reset"} {
 		unguarded[p] = true
 	}
 	for _, p := range rt.routes {

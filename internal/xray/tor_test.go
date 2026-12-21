@@ -1,6 +1,8 @@
 package xray
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,8 +84,8 @@ func TestTorRouting(t *testing.T) {
 	}
 }
 
-// Validate the real REALITY config, then exercise its routing on loopback with
-// HTTP test inputs and a local SOCKS stand-in. No Tor network or public IP needed.
+// Run a real VLESS/REALITY client and server with a loopback TLS target
+// and a local SOCKS stand-in. No Tor network or public IP needed.
 func TestTorRealXray(t *testing.T) {
 	bin := os.Getenv("RP_XRAY_BIN")
 	if bin == "" {
@@ -92,10 +95,16 @@ func TestTorRealXray(t *testing.T) {
 	set := baseSettings()
 	set.CertPath, set.KeyPath, _ = selfSignedCert(t, dir)
 	in := torFixture()
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Opts.RealityPrivateKey = base64.RawURLEncoding.EncodeToString(key.Bytes())
 	udpIn := in
 	udpIn.ID++
 	udpIn.Port++
-	cfg, err := Generate(set, []model.User{{ID: 1, UUID: "11111111-1111-4111-8111-111111111111"}}, Options{Custom: []model.Inbound{in, udpIn}, PanelDest: "127.0.0.1:8080"}, nil)
+	user := model.User{ID: 1, UUID: "11111111-1111-4111-8111-111111111111"}
+	cfg, err := Generate(set, []model.User{user}, Options{Custom: []model.Inbound{in, udpIn}, PanelDest: "127.0.0.1:8080"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +113,14 @@ func TestTorRealXray(t *testing.T) {
 	if err := s.ValidateConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
+	var directHits atomic.Int32
 	origin := func(body string) string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if body == "direct" {
+				directHits.Add(1)
+			}
+			_, _ = io.WriteString(w, body)
+		}))
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
@@ -113,7 +128,15 @@ func TestTorRealXray(t *testing.T) {
 	port := freePort(t, "tcp")
 	normal, tor := freePort(t, "tcp"), freePort(t, "tcp")
 	cfg.Outbounds[len(cfg.Outbounds)-1].Settings.(SocksOutboundSettings).Servers[0].Port = port
-	cfg.Inbounds = []Inbound{{Tag: in.Tag(), Listen: "127.0.0.1", Port: tor, Protocol: "http"}, {Tag: "normal", Listen: "127.0.0.1", Port: normal, Protocol: "http"}}
+	donor := httptest.NewUnstartedServer(http.NotFoundHandler())
+	donor.EnableHTTP2 = true
+	donor.StartTLS()
+	defer donor.Close()
+	listener := findInbound(cfg, in.Tag())
+	listener.Listen = "127.0.0.1"
+	listener.Port = freePort(t, "tcp")
+	listener.StreamSettings.RealitySettings.Dest = donor.Listener.Addr().String()
+	cfg.Inbounds = []Inbound{*listener, {Tag: "normal", Listen: "127.0.0.1", Port: normal, Protocol: "http"}}
 	udpPort := freePort(t, "udp")
 	cfg.Inbounds = append(cfg.Inbounds, Inbound{Tag: udpIn.Tag(), Listen: "127.0.0.1", Port: udpPort, Protocol: "dokodemo-door",
 		Settings: map[string]any{"address": "1.1.1.1", "port": 443, "network": "udp"}})
@@ -134,10 +157,41 @@ func TestTorRealXray(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	waitTCP := func(port int) {
+		t.Helper()
+		waitFor(t, fmt.Sprintf("Xray listener on %d", port), func() bool {
+			conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+			if err != nil {
+				return false
+			}
+			conn.Close()
+			return true
+		})
+	}
 	// Redirect freedom to our local origin so even a leaked connection stays in the test.
 	cfg.Outbounds[0].Settings = map[string]string{"redirect": direct[len("http://"):]}
 	apply(s, cfg)
+	waitTCP(listener.Port)
+	link := fmt.Sprintf("vless://%s@127.0.0.1:%d?type=tcp&security=reality&sni=%s&pbk=%s&sid=%s&fp=chrome&flow=%s",
+		in.VLESSUUID(user.UUID), listener.Port, in.Opts.RealitySNI(), base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), in.Opts.RealityShortID, VisionFlow)
+	outbound, ok := linkOutbound(link, "entry", false)
+	if !ok {
+		t.Fatal("invalid Tor client link")
+	}
+	entryClient := NewSupervisor(bin, filepath.Join(dir, "client.json"), dir)
+	defer entryClient.Stop()
+	apply(entryClient, map[string]any{
+		"inbounds":  []Inbound{{Listen: "127.0.0.1", Port: tor, Protocol: "http"}},
+		"outbounds": []map[string]any{outbound},
+	})
+	waitTCP(tor)
+	defer func() {
+		if t.Failed() {
+			t.Log(entryClient.LogTail(), s.LogTail())
+		}
+	}()
 	check := func(p int, target, want string) {
+		t.Helper()
 		proxy, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", p))
 		client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 2 * time.Second}
 		res, err := client.Get(target)
@@ -165,6 +219,7 @@ func TestTorRealXray(t *testing.T) {
 	var upstream *Supervisor
 	const target = "http://example.org/"
 	for _, up := range []bool{true, false, true} {
+		before := directHits.Load()
 		if up {
 			upstream = NewSupervisor(bin, filepath.Join(dir, "socks.json"), dir)
 			defer upstream.Stop()
@@ -172,13 +227,22 @@ func TestTorRealXray(t *testing.T) {
 				"inbounds":  []Inbound{{Listen: "127.0.0.1", Port: port, Protocol: "socks", Settings: SocksInboundSettings{Auth: "noauth"}}},
 				"outbounds": []Outbound{{Protocol: "freedom", Settings: map[string]string{"redirect": exit[len("http://"):]}}},
 			})
+			waitTCP(port)
 			check(tor, "http://never-resolve.invalid/", "socks")
 			check(tor, target, "socks")
 			check(tor, "http://[2606:4700:4700::1111]/", "socks")
 			check(tor, direct, "")
 		} else {
 			upstream.Stop()
-			check(tor, target, "")
+			// Use the same address as the ordinary input. A failed handshake
+			// alone must not count as a successful fail-closed routing test.
+			check(tor, "http://1.1.1.1/", "")
+			waitFor(t, "outage request routed to unavailable SOCKS", func() bool {
+				return strings.Contains(strings.Join(s.LogTail(), "\n"), "1.1.1.1:80 ["+in.Tag()+" -> tor]")
+			})
+		}
+		if directHits.Load() != before {
+			t.Fatal("Tor traffic reached direct origin")
 		}
 		check(normal, "http://1.1.1.1/", "direct")
 	}

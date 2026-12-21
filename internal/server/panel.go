@@ -554,19 +554,12 @@ func (rt *Router) panelMux() http.Handler {
 	// roster, so either reaches past any permission. The factory reset with them.
 	authedOwner("GET /api/backup", rt.downloadBackup)
 	authedOwner("GET /api/backup/info", rt.backupInfo)
+	authedOwner("GET /api/backup/status", rt.localBackupStatus)
+	authedOwner("POST /api/backup/trial-restore", rt.trialRestore)
 	authedOwner("POST /api/backup/inspect", rt.inspectBackup)
 	authedOwner("POST /api/restore", rt.uploadRestore)
 	authedOwner("POST /api/reset", rt.factoryReset)
 	canUpdate("POST /api/panel/restart", rt.restartPanel)
-	// Master node migration & disaster recovery — owner only.
-	authedOwner("GET /api/migration/status", rt.handleMigrationStatus)
-	authedOwner("POST /api/migration/start", rt.handleMigrationStart)
-	authedOwner("POST /api/migration/verify", rt.handleMigrationVerify)
-	authedOwner("POST /api/migration/switch", rt.handleMigrationSwitch)
-	authedOwner("POST /api/migration/decommission", rt.handleMigrationDecommission)
-	authedOwner("POST /api/migration/rollback", rt.handleMigrationRollback)
-	authedOwner("GET /api/migration/backup-status", rt.handleMigrationBackupStatus)
-	authedOwner("POST /api/migration/trial-restore", rt.handleMigrationTrialRestore)
 	canServersView("GET /api/connections", rt.connections)
 	canServersManage("POST /api/connections", rt.applyConnections)
 	canServersManage("POST /api/connections/reset", rt.resetConnections)
@@ -735,15 +728,6 @@ func (rt *Router) panelMux() http.Handler {
 	canServersManage("POST /api/nodes/{id}/xray-restart", withID(rt.nodeXrayRestart))
 	canUpdate("POST /api/nodes/update-all", rt.updateAllNodes)
 	canServersManage("POST /api/nodes/{id}/provision", withID(rt.provisionNode))
-	// Happ subscriptions (external proxy subscription sources → Xray outbounds).
-	canServersManage("POST /api/happ/subscriptions", rt.createHappSubscription)
-	canServersView("GET /api/happ/subscriptions", rt.listHappSubscriptions)
-	canServersManage("DELETE /api/happ/subscriptions/{id}", withID(rt.deleteHappSubscription))
-	canServersManage("POST /api/happ/subscriptions/{id}/sync", withID(rt.syncHappSubscription))
-	canServersManage("POST /api/happ/subscriptions/{id}/toggle-all", withID(rt.toggleHappSubscriptionNodes))
-	canServersView("GET /api/happ/nodes", rt.listHappNodes)
-	canServersManage("POST /api/happ/nodes/{id}/enabled", withID(rt.setHappNodeEnabled))
-	canServersManage("DELETE /api/happ/nodes/{id}", withID(rt.deleteHappNode))
 	// Plugins (panel_plugins.go): reading lists them, their logs and their code;
 	// everything else changes what code the panel runs.
 	canPluginsView("GET /api/plugins", rt.listPlugins)

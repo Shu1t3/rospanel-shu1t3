@@ -384,3 +384,44 @@ func (rt *Router) verifyBackupTOTP(w http.ResponseWriter, r *http.Request, secre
 	writeErrCode(w, http.StatusForbidden, "err.backupTotpInvalid", "код не подходит к этому бэкапу")
 	return false
 }
+
+// localBackupStatus reports the newest scheduled archive, without reading its contents.
+func (rt *Router) localBackupStatus(w http.ResponseWriter, _ *http.Request) {
+	names, err := backup.ListLocal(rt.dataDir)
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "err.internal", "внутренняя ошибка сервера")
+		return
+	}
+	status := backup.BackupStatusView{TotalLocalBackups: len(names), RPOSeconds: -1}
+	if len(names) > 0 {
+		fi, err := os.Stat(filepath.Join(rt.dataDir, backup.LocalBackupDir, names[0]))
+		if err != nil {
+			writeErrCode(w, http.StatusInternalServerError, "err.internal", "внутренняя ошибка сервера")
+			return
+		}
+		stamp := fi.ModTime()
+		age, desc := backup.EstimateRPO(stamp)
+		status.LastBackupAt = &stamp
+		status.LastSuccessfulRPO = desc
+		status.RPOSeconds = int64(age.Seconds())
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (rt *Router) trialRestore(w http.ResponseWriter, _ *http.Request) {
+	names, err := backup.ListLocal(rt.dataDir)
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "err.internal", "внутренняя ошибка сервера")
+		return
+	}
+	if len(names) == 0 {
+		writeErrCode(w, http.StatusNotFound, "err.noBackupFile", "нет файла бэкапа")
+		return
+	}
+	report, err := backup.TrialRestoreSandbox(filepath.Join(rt.dataDir, backup.LocalBackupDir, names[0]))
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "err.internal", "внутренняя ошибка сервера")
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}

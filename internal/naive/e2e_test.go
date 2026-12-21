@@ -229,7 +229,7 @@ func TestAgainstRealXrayAndNaive(t *testing.T) {
 			"settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vlessPort,
 				"users": []any{map[string]any{"id": uuid, "flow": xray.VisionFlow, "encryption": "none"}}}}},
 			"streamSettings": map[string]any{"network": "tcp", "security": "tls",
-				"tlsSettings": map[string]any{"serverName": "naive.test", "fingerprint": "chrome"}}}},
+				"tlsSettings": map[string]any{"serverName": "naive.test", "fingerprint": "chrome", "useSystemCA": true}}}},
 	})
 	waitPort(t, vlessSocks)
 	viaVLESS := socksClient(vlessSocks)

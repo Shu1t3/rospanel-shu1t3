@@ -17,6 +17,7 @@ import (
 	"github.com/Shu1t3/rospanel-shu1t3/internal/backup"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/core"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/datasec"
+	"github.com/Shu1t3/rospanel-shu1t3/internal/firewall"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/store"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/sysunit"
@@ -34,7 +35,8 @@ Usage:
 With no command the panel server starts (normally launched by systemd).
 
 Commands:
-  install            Install and start the systemd service (root, Linux only).
+  install [--setup-ufw]  Install and start the systemd service (root, Linux only).
+                     --setup-ufw opts in to initial UFW setup on a clean host.
   uninstall [-y]     Remove the systemd service (data in the data dir is kept).
   start              Start the service (systemctl start).
   stop               Stop the service (systemctl stop).
@@ -45,9 +47,8 @@ Commands:
   tor install        Install, start and check the local Tor client (root, Debian/Ubuntu).
   tor install --webtunnel  Set up WebTunnel bridges from a prompt or stdin.
   tor install --replace-bridges  Replace managed WebTunnel bridges without installing packages.
-  node <sub>         Node mode: install --join '<url>', run, set-panel, status,
+  node <sub>         Node mode: install --join '<url>' [--setup-ufw], run, set-panel, status,
                      uninstall (see rospanel node help).
-  candidate          Run in passive candidate mode for master node migration.
   disaster-recover   Restore new master in one command from local or remote backup.
   backup [file]      Create a .tar.gz backup (DB + certificates + Xray config).
                      Without an argument the file is named after the current time.
@@ -292,6 +293,15 @@ const (
 	installBinPath  = "/usr/local/bin/rospanel"
 )
 
+// setupInstallFirewall runs only on explicit request, outside the service sandbox.
+func setupInstallFirewall() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if err := firewall.SetupUFW(ctx); err != nil {
+		log.Fatalf("install: UFW setup failed: %v", err)
+	}
+}
+
 // runInstall installs rospanel as a systemd service: copy the running binary to
 // /usr/local/bin, write a unit (carrying through any ROSPANEL_HOST /
 // ROSPANEL_ACME_EMAIL / XRAY_BIN set in the current environment), then enable and
@@ -302,6 +312,14 @@ func runInstall() {
 	}
 	if os.Geteuid() != 0 {
 		log.Fatal("install: run as root (sudo)")
+	}
+	dataDir := env("ROSPANEL_DATA", "/var/lib/rospanel")
+	legacyUnit, err := checkMasterInstall(systemdUnitPath, dataDir, os.Getenv("ROSPANEL_DATA"))
+	if err != nil {
+		log.Fatalf("install: %v", err)
+	}
+	if len(os.Args) == 3 && os.Args[2] == "--setup-ufw" {
+		setupInstallFirewall()
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -317,7 +335,6 @@ func runInstall() {
 		log.Printf("install: copied binary → %s", installBinPath)
 	}
 
-	dataDir := env("ROSPANEL_DATA", "/var/lib/rospanel")
 	envLines := []string{
 		"Environment=ROSPANEL_DATA=" + dataDir,
 		// Internal loopback for the VLESS default fallback. Kept off 8080 so that
@@ -361,7 +378,7 @@ func runInstall() {
 		"AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN\n" +
 		"NoNewPrivileges=yes\n" +
 		"ProtectSystem=strict\n" +
-		"ReadWritePaths=/usr/local/bin /etc/systemd/system -/etc/ufw -/var/lib/ufw -/lib/ufw\n" +
+		"ReadWritePaths=/usr/local/bin /etc/systemd/system\n" +
 		"ProtectHome=yes\n" +
 		"PrivateTmp=yes\n" +
 		"ProtectControlGroups=yes\n" +
@@ -373,10 +390,14 @@ func runInstall() {
 		"StateDirectory=rospanel\n\n" +
 		"[Install]\n" +
 		"WantedBy=multi-user.target\n"
-	if err := os.WriteFile(systemdUnitPath, []byte(unit), 0o644); err != nil {
-		log.Fatalf("install: write unit: %v", err)
+	if !legacyUnit {
+		if err := os.WriteFile(systemdUnitPath, []byte(unit), 0o644); err != nil {
+			log.Fatalf("install: write unit: %v", err)
+		}
+		log.Printf("install: wrote %s", systemdUnitPath)
+	} else {
+		log.Printf("install: preserved promoted master unit %s", systemdUnitPath)
 	}
-	log.Printf("install: wrote %s", systemdUnitPath)
 
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "rospanel"}, {"restart", "rospanel"}} {
 		cmd := exec.Command("systemctl", args...)

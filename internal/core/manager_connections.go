@@ -689,15 +689,12 @@ func (m *Manager) ApplyConnections(u ConnectionsUpdate) error {
 	}
 	// Re-apply the whole nftables funnel set — this lane's range AND every custom
 	// Hysteria2 inbound's. Writing only this one would erase the rest: the table is
-	// recreated wholesale on each apply. The host firewall must allow the UDP ranges.
+	// recreated wholesale on each apply. The redirect precedes INPUT, which sees the target port.
 	if err := EnsureHostHops(m.store); err != nil {
 		slog.Error("hop: re-apply failed", "err", err)
 	}
 	// The built-in lanes' ports may have moved, so the per-IP guard is recomputed too.
 	m.ensureLocalConnGuard()
-	if err := EnsureHostFirewall(m.store); err != nil {
-		logErr("firewall: re-apply failed", "err", err)
-	}
 	m.TriggerReconcile()
 	m.cascadeChanged() // the master's entries reach it on its ports
 	return nil

@@ -38,7 +38,16 @@ reject() {
 	if (( code == 0 )); then echo "Unexpected success: $1" >&2; exit 1; fi
 }
 
-install_client "$file"
+(
+	# A long-lived helper inheriting the installer lock prevents later runs.
+	exec 9>>"$tmp/lock"
+	systemctl() {
+		if ( : >&9 ) 2>/dev/null; then die "installer lock leaked to systemctl"; fi
+		if [[ $1 == show ]]; then echo 123; else echo "$*" >>"$tmp/systemctl"; fi
+	}
+	install_client "$file"
+	: >&9
+)
 install_client "$file"
 [[ $(grep -c ' tor$' "$tmp/apt") == 1 ]]
 grep -qx 'enable --now tor.service' "$tmp/systemctl"
@@ -52,7 +61,16 @@ is_tor=true
 original=$listener
 listener=${listener/127.0.0.1/0.0.0.0}
 reject check_tor
+listener="${original%)},"'("other",pid=456,fd=9))'
+reject check_tor
 listener=$original
+(
+	systemctl() {
+		if [[ -e $tmp/probed ]]; then echo 456; else touch "$tmp/probed"; echo 123; fi
+	}
+	reject check_tor
+	grep -q 'restarted during exit verification' "$tmp/stderr"
+)
 echo 'ORPort 9999' >"$file"
 reject install_client "$file"
 grep -qx 'ORPort 9999' "$file"

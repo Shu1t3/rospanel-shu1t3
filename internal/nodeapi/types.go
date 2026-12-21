@@ -76,18 +76,22 @@ type JoinResponse struct {
 
 // TorDetails is optional on older agents. Never report bridge lines or URLs.
 type TorDetails struct {
-	DiagnosticsSupported bool                      `json:"diagnostics_supported,omitempty"`
-	Diagnosing           bool                      `json:"diagnosing,omitempty"`
-	Diagnostics          *torinstaller.Diagnostics `json:"diagnostics,omitempty"`
-	LockPID              int                       `json:"lock_pid,omitempty"`
-	LockPaused           bool                      `json:"lock_paused,omitempty"`
-	WebTunnelSupported   bool                      `json:"webtunnel_supported"`
-	Mode                 string                    `json:"mode"`
-	Bootstrap            *int                      `json:"bootstrap,omitempty"`
+	BridgeActivity       *torinstaller.BridgeActivity `json:"bridge_activity,omitempty"`
+	SampledAt            int64                        `json:"sampled_at,omitempty"`
+	VerifiedAt           int64                        `json:"verified_at,omitempty"`
+	DiagnosticsSupported bool                         `json:"diagnostics_supported,omitempty"`
+	Diagnosing           bool                         `json:"diagnosing,omitempty"`
+	Diagnostics          *torinstaller.Diagnostics    `json:"diagnostics,omitempty"`
+	LockPID              int                          `json:"lock_pid,omitempty"`
+	LockPaused           bool                         `json:"lock_paused,omitempty"`
+	WebTunnelSupported   bool                         `json:"webtunnel_supported"`
+	Mode                 string                       `json:"mode"`
+	Bootstrap            *int                         `json:"bootstrap,omitempty"`
 }
 
 // TorCommand carries a short-lived request, never part of persisted node state.
 type TorCommand struct {
+	ExpiresAt   int64  `json:"-"` // carried by SyncResponse for all three wire formats
 	Diagnose    bool   `json:"diagnose,omitempty"`
 	ReplaceOnly bool   `json:"replace_only,omitempty"`
 	ID          string `json:"id"`
@@ -485,7 +489,8 @@ type SyncResponse struct {
 	// replacement or read-only request as a package installation.
 	TorMaintenance *TorCommand `json:"tor_maintenance,omitempty"`
 	TorWebTunnel   *TorCommand `json:"tor_webtunnel,omitempty"`
-	TorInstall     string      `json:"tor_install,omitempty"` // opaque request ID only, never a command line
+	TorExpiresAt   int64       `json:"tor_expires_at,omitempty"` // Unix seconds, absent on older masters
+	TorInstall     string      `json:"tor_install,omitempty"`    // opaque request ID only, never a command line
 	Changed        bool        `json:"changed"`
 	AckReport      int64       `json:"ack_report"` // highest ReportID the panel has ingested
 	State          *NodeState  `json:"state,omitempty"`

@@ -1,252 +1,116 @@
 package firewall
 
 import (
-	"context"
 	"errors"
-	"sort"
+	"slices"
+	"strings"
 	"testing"
 )
 
-func TestAllowManyReportsFailureAfterTryingEveryRule(t *testing.T) {
-	want := errors.New("UFW rules file is read-only")
-	rules := []Rule{TCPRule(443, "vless"), UDPRule(443, "hysteria")}
-	var tried []string
-	err := allowMany(context.Background(), rules, func(_ context.Context, rule Rule) error {
-		tried = append(tried, rule.Format())
-		if rule.Proto == "tcp" {
-			return want
+func TestIsDisabled(t *testing.T) {
+	for _, v := range []string{"off", "OFF", " 0 ", "false", "no", "disable", "disabled"} {
+		t.Setenv("ROSPANEL_FIREWALL", v)
+		if !IsDisabled() {
+			t.Fatalf("disabled flag %q ignored", v)
 		}
-		return nil
-	})
-	if !errors.Is(err, want) || len(tried) != 2 || tried[0] != "443/tcp" || tried[1] != "443/udp" {
-		t.Fatalf("allowMany: tried=%v err=%v", tried, err)
+		if err := SetupUFW(t.Context()); err != nil {
+			t.Fatalf("opt out %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "1", "on", "true"} {
+		t.Setenv("ROSPANEL_FIREWALL", v)
+		if IsDisabled() {
+			t.Fatalf("unexpected opt out %q", v)
+		}
 	}
 }
 
-func TestRuleNormalizeAndFormat(t *testing.T) {
-	tests := []struct {
-		name       string
-		in         Rule
-		wantValid  bool
-		wantFormat string
+func TestSetupUFW(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, added, tool, rule, failed string
+		wantEnable, wantErr                     bool
 	}{
-		{
-			name:       "valid single tcp port",
-			in:         Rule{PortStart: 443, Proto: "tcp"},
-			wantValid:  true,
-			wantFormat: "443/tcp",
-		},
-		{
-			name:       "valid single udp port",
-			in:         Rule{PortStart: 8443, Proto: "UDP"},
-			wantValid:  true,
-			wantFormat: "8443/udp",
-		},
-		{
-			name:       "valid udp port range",
-			in:         Rule{PortStart: 20000, PortEnd: 30000, Proto: "udp"},
-			wantValid:  true,
-			wantFormat: "20000:30000/udp",
-		},
-		{
-			name:       "identical start and end collapsed to single port",
-			in:         Rule{PortStart: 80, PortEnd: 80, Proto: "tcp"},
-			wantValid:  true,
-			wantFormat: "80/tcp",
-		},
-		{
-			name:       "no proto specified",
-			in:         Rule{PortStart: 8080},
-			wantValid:  true,
-			wantFormat: "8080",
-		},
-		{
-			name:      "invalid zero port",
-			in:        Rule{PortStart: 0, Proto: "tcp"},
-			wantValid: false,
-		},
-		{
-			name:      "invalid negative port",
-			in:        Rule{PortStart: -1, Proto: "tcp"},
-			wantValid: false,
-		},
-		{
-			name:      "invalid port above 65535",
-			in:        Rule{PortStart: 70000, Proto: "tcp"},
-			wantValid: false,
-		},
-		{
-			name:      "invalid port end smaller than start",
-			in:        Rule{PortStart: 5000, PortEnd: 4000, Proto: "udp"},
-			wantValid: false,
-		},
-		{
-			name:      "invalid proto",
-			in:        Rule{PortStart: 80, Proto: "icmp"},
-			wantValid: false,
-		},
-	}
-
-	for _, tc := range tests {
+		{name: "clean", wantEnable: true},
+		{name: "active", status: "Status: active\nRules"},
+		{name: "unrecognized", status: "unknown", wantErr: true},
+		{name: "cannot check status", failed: "ufw status", wantErr: true},
+		{name: "user rules", added: "Added user rules:\nufw deny 22/tcp"},
+		{name: "existing nft", tool: "nft", rule: "table inet custom {}"},
+		{name: "existing iptables", tool: "iptables-save", rule: ":INPUT DROP [0:0]"},
+		{name: "existing ip6tables", tool: "ip6tables-save", rule: "-A INPUT -j REJECT"},
+		{name: "existing legacy", tool: "iptables-legacy-save", rule: ":CUSTOM - [0:0]"},
+		{name: "firewalld", tool: "firewall-cmd"},
+		{name: "cannot inspect ssh", failed: "sshd -T", wantErr: true},
+		{name: "cannot inspect rules", failed: "ufw show added", wantErr: true},
+		{name: "cannot allow SSH", failed: "ufw allow 2202/tcp", wantErr: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			norm, ok := tc.in.Normalize()
-			if ok != tc.wantValid {
-				t.Fatalf("Normalize() ok = %v, want %v", ok, tc.wantValid)
+			t.Setenv("SSH_CONNECTION", "192.0.2.1 50344 192.0.2.2 2201")
+			t.Setenv("SSH_CLIENT", "192.0.2.1 50344 2202")
+			var writes []string
+			has := func(tool string) bool { return tool == "sshd" || tool == "ufw" || tool == tc.tool }
+			err := setup(has, func(name string, args ...string) (string, error) {
+				call := strings.Join(append([]string{name}, args...), " ")
+				if call == tc.failed {
+					return "", errors.New("fixture failure")
+				}
+				if name == tc.tool {
+					return tc.rule, nil
+				}
+				switch name {
+				case "sshd":
+					return "port 22\nport 2201", nil
+				case "ss":
+					return "LISTEN 0 128 [::]:2203 [::]:* users:((\"sshd\",pid=10,fd=3))\nLISTEN 0 128 *:80 *:* users:((\"httpd\",pid=11,fd=4))", nil
+				case "systemctl":
+					return "[::]:2204 ssh.socket ssh.service", nil
+				case "ufw":
+					switch call {
+					case "ufw status":
+						if tc.status != "" {
+							return tc.status, nil
+						}
+						return "Status: inactive", nil
+					case "ufw show added":
+						return tc.added, nil
+					default:
+						writes = append(writes, call)
+						return "", nil
+					}
+				}
+				t.Fatal(call)
+				return "", nil
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("unexpected error: %v", err)
 			}
-			if ok && norm.Format() != tc.wantFormat {
-				t.Errorf("Format() = %q, want %q", norm.Format(), tc.wantFormat)
+			want := []string{"ufw allow 22/tcp", "ufw allow 2201/tcp", "ufw allow 2202/tcp", "ufw allow 2203/tcp", "ufw allow 2204/tcp", "ufw --force enable"}
+			if tc.wantEnable && !slices.Equal(writes, want) {
+				t.Fatalf("setup: %v", writes)
+			}
+			if !tc.wantEnable && slices.Contains(writes, "ufw --force enable") {
+				t.Fatal("enabled UFW")
+			}
+			if !tc.wantEnable && !tc.wantErr && len(writes) > 0 {
+				t.Fatalf("unexpected writes: %v", writes)
 			}
 		})
 	}
 }
 
-func TestDeduplicateRules(t *testing.T) {
-	rules := []Rule{
-		{PortStart: 80, Proto: "tcp"},
-		{PortStart: 80, Proto: "TCP"},
-		{PortStart: 443, Proto: "tcp"},
-		{PortStart: 20000, PortEnd: 30000, Proto: "udp"},
-		{PortStart: 20000, PortEnd: 30000, Proto: "UDP"},
-		{PortStart: 0, Proto: "tcp"}, // invalid, should be filtered out
-	}
-
-	deduped := DeduplicateRules(rules)
-	if len(deduped) != 3 {
-		t.Fatalf("DeduplicateRules() returned %d rules, want 3", len(deduped))
-	}
-
-	var formatted []string
-	for _, r := range deduped {
-		formatted = append(formatted, r.Format())
-	}
-	sort.Strings(formatted)
-
-	expected := []string{"20000:30000/udp", "443/tcp", "80/tcp"}
-	for i, exp := range expected {
-		if formatted[i] != exp {
-			t.Errorf("rule[%d] = %q, want %q", i, formatted[i], exp)
+func TestSetupUFWInstallAndMissingSSH(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_CLIENT", "")
+	var calls []string
+	err := setup(func(name string) bool { return name == "apt-get" }, func(name string, args ...string) (string, error) {
+		call := strings.Join(append([]string{name}, args...), " ")
+		calls = append(calls, call)
+		if call == "ufw status" {
+			return "Status: inactive", nil
 		}
-	}
-}
-
-func TestParseSSHDConfigPorts(t *testing.T) {
-	sample := `
-# Package generated configuration file
-# See the sshd_config(5) manpage for details
-
-# What ports, IPs and protocols we listen for
-Port 2222
-# Port 22
-ListenAddress 0.0.0.0
-ListenAddress ::
-# Authentication:
-Port 2200
-#Port 3333
-port 4444
-`
-	ports := parseSSHDConfigPorts(sample)
-	sort.Ints(ports)
-
-	expected := []int{2200, 2222, 4444}
-	if len(ports) != len(expected) {
-		t.Fatalf("parseSSHDConfigPorts() found %v, want %v", ports, expected)
-	}
-	for i, exp := range expected {
-		if ports[i] != exp {
-			t.Errorf("port[%d] = %d, want %d", i, ports[i], exp)
-		}
-	}
-}
-
-func TestDetectSSHPortsContains22(t *testing.T) {
-	ports := DetectSSHPorts()
-	found22 := false
-	for _, p := range ports {
-		if p == 22 {
-			found22 = true
-			break
-		}
-	}
-	if !found22 {
-		t.Fatalf("DetectSSHPorts() should always include port 22, got %v", ports)
-	}
-}
-
-func TestConstructors(t *testing.T) {
-	r1 := TCPRule(443, "https")
-	if r1.PortStart != 443 || r1.Proto != "tcp" || r1.Comment != "https" {
-		t.Errorf("TCPRule failed: %+v", r1)
-	}
-
-	r2 := UDPRule(8443, "hysteria")
-	if r2.PortStart != 8443 || r2.Proto != "udp" || r2.Comment != "hysteria" {
-		t.Errorf("UDPRule failed: %+v", r2)
-	}
-
-	r3 := UDPRangeRule(20000, 30000, "hop")
-	if r3.PortStart != 20000 || r3.PortEnd != 30000 || r3.Proto != "udp" || r3.Comment != "hop" {
-		t.Errorf("UDPRangeRule failed: %+v", r3)
-	}
-}
-
-func TestSyncGracefulOnNonLinuxOrNonRoot(t *testing.T) {
-	ctx := context.Background()
-	// Should not panic or fail in test environment
-	err := Sync(ctx, []Rule{
-		TCPRule(80, "http"),
-		TCPRule(443, "vless"),
-		UDPRangeRule(20000, 30000, "hop"),
+		return "", nil
 	})
-	if err != nil {
-		t.Logf("Sync returned (expected on non-linux/non-root): %v", err)
+	if err == nil || !strings.Contains(err.Error(), "SSH ports") || len(calls) < 2 || calls[0] != "apt-get update -qq" || calls[1] != "apt-get install --no-remove -y -qq ufw" || slices.Contains(calls, "ufw --force enable") {
+		t.Fatalf("got %v, %v", calls, err)
 	}
-}
-
-func TestIsDisabled(t *testing.T) {
-	cases := []struct {
-		envVal string
-		want   bool
-	}{
-		{"off", true},
-		{"OFF", true},
-		{"false", true},
-		{"0", true},
-		{"disable", true},
-		{"disabled", true},
-		{"no", true},
-		{"", false},
-		{"on", false},
-		{"true", false},
-		{"1", false},
-		{"enable", false},
-	}
-
-	orig := t.TempDir()
-	_ = orig
-	for _, tc := range cases {
-		t.Setenv("ROSPANEL_FIREWALL", tc.envVal)
-		got := IsDisabled()
-		if got != tc.want {
-			t.Errorf("ROSPANEL_FIREWALL=%q: got %v, want %v", tc.envVal, got, tc.want)
-		}
-	}
-}
-
-func TestCheckWritablePackageDirs(t *testing.T) {
-	// Should not panic or crash
-	_ = checkWritablePackageDirs()
-}
-
-func TestEnsureInstalledOnce(t *testing.T) {
-	ResetInstallStateForTests()
-	defer ResetInstallStateForTests()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancelled context immediately fails execution if attempted
-
-	// First call should run and record state
-	_ = EnsureInstalled(ctx)
-
-	// Second call should return cached state without doing work
-	_ = EnsureInstalled(context.Background())
 }

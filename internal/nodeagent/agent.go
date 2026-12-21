@@ -27,7 +27,6 @@ import (
 	"github.com/Shu1t3/rospanel-shu1t3/internal/awg"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/connguard"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/decoy"
-	"github.com/Shu1t3/rospanel-shu1t3/internal/firewall"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/geo"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/h2fix"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/hop"
@@ -116,6 +115,7 @@ func jitter(d time.Duration) time.Duration {
 // server, holds the long-poll to the panel, and reports traffic back.
 type Agent struct {
 	tor          torinstaller.Installer
+	torMonitor   torMonitor
 	torAck       string // owned by the sync loop
 	reverseGuard hostfw.ReverseGuard
 	dataDir      string
@@ -380,6 +380,8 @@ func Run(ctx context.Context, dataDir string) error {
 		}
 	}
 
+	go a.tor.RunBridgeMonitor(ctx)
+	a.startTorMonitor(ctx)
 	go a.statsLoop(ctx)
 	go a.certLoop(ctx)  // retry ACME + reload Xray when the real cert lands
 	go a.geoLoop(ctx)   // auto-refresh geo databases on the panel-pushed cadence
@@ -586,6 +588,7 @@ func newAgent(dataDir string, ident *Identity) (*Agent, error) {
 		operaSup:     opera.New(filepath.Join(operaDir, "opera-proxy"), sup.LogSink()),
 		operaDir:     operaDir,
 		state:        loadState(dataDir),
+		torAck:       loadTorAck(dataDir),
 		sys:          sysstat.New(dataDir),
 		lastCounters: map[string]xray.Traffic{},
 		quotaActive:  map[int64]time.Time{},
@@ -995,24 +998,18 @@ func (a *Agent) syncLoop(ctx context.Context) {
 		// batch (that's what AckReport means), so clearing it here avoids re-sending
 		// it and losing nothing if the process restarts for an update.
 		a.settleReport(resp.AckReport, resp.QuotaLeft)
-		if cmd := resp.TorMaintenance; cmd != nil {
-			if cmd.ID != "" && cmd.ID != a.torAck {
-				a.torAck = cmd.ID
-				switch {
-				case cmd.Diagnose && !cmd.ReplaceOnly && cmd.Bridges == "":
-					a.tor.StartDiagnostics(ctx, a.interruptWait)
-				case cmd.ReplaceOnly && !cmd.Diagnose && cmd.Bridges != "":
-					a.tor.ReplaceBridges(ctx, cmd.Bridges, a.interruptWait)
-				}
+		if cmd, ok := a.acceptTorCommand(resp); ok {
+			switch {
+			case cmd.Diagnose:
+				a.tor.StartDiagnostics(ctx, a.refreshTor)
+			case cmd.ReplaceOnly:
+				a.tor.ReplaceBridges(ctx, cmd.Bridges, a.refreshTor)
+			case cmd.Bridges != "":
+				a.tor.StartWithBridges(ctx, cmd.Bridges, a.refreshTor)
+			default:
+				a.tor.Start(ctx, a.refreshTor)
 			}
-		} else if cmd := resp.TorWebTunnel; cmd != nil {
-			if cmd.ID != "" && cmd.ID != a.torAck && cmd.Bridges != "" {
-				a.torAck = cmd.ID
-				a.tor.StartWithBridges(ctx, cmd.Bridges, a.interruptWait)
-			}
-		} else if id := resp.TorInstall; id != "" && id != a.torAck {
-			a.torAck = id
-			a.tor.Start(ctx, a.interruptWait)
+			a.refreshTor()
 		}
 		if resp.WantLogs {
 			a.logsWanted.Store(true) // include the log tail in the next sync request
@@ -1262,12 +1259,11 @@ func (a *Agent) buildSyncRequest() nodeapi.SyncRequest {
 	a.retryMTProto()
 	_ = a.turn.Retry() // still failing is reported below, as TurnDown
 	conns, connsMore := a.takeConns(connsChunkMax)
-	torState := a.tor.Status()
-	details := nodeapi.ReadTorDetails(&a.tor, torState)
+	torState, details, ack := a.torMonitor.read(a.torAck)
 	req := nodeapi.SyncRequest{
-		TorDetails:        &details,
+		TorDetails:        details,
 		TorState:          torState,
-		TorAck:            a.torAck,
+		TorAck:            ack,
 		ReverseChainGuard: ipblock.CanEnforce(),
 		ConfigHash:        hash,
 		DeltaRev:          nodeapi.DeltaRev,
@@ -1429,32 +1425,6 @@ func (a *Agent) applyState(st *nodeapi.NodeState) error {
 		if err := connguard.Ensure(m.ConnGuardPorts, lim); err != nil {
 			slog.Warn("node: connection guard setup failed", "err", err)
 		}
-	}
-
-	// Host-level firewall (UFW) management for node ports.
-	nodeFWRules := []firewall.Rule{
-		firewall.TCPRule(80, "http-redirect"),
-	}
-	for _, p := range m.ConnGuardPorts {
-		nodeFWRules = append(nodeFWRules, firewall.TCPRule(p, "proxy-tcp"))
-	}
-	if m.HysteriaEnabled && m.HysteriaPort > 0 {
-		nodeFWRules = append(nodeFWRules, firewall.UDPRule(m.HysteriaPort, "hysteria"))
-	}
-	if m.AWG != nil && m.AWG.Port > 0 {
-		nodeFWRules = append(nodeFWRules, firewall.UDPRule(m.AWG.Port, "awg"))
-	}
-	for _, r := range hopRanges(m) {
-		start := r.Start
-		if start <= r.Target {
-			start = r.Target + 1
-		}
-		if start <= r.End {
-			nodeFWRules = append(nodeFWRules, firewall.UDPRangeRule(start, r.End, "hysteria-hop"))
-		}
-	}
-	if err := firewall.Sync(context.Background(), firewall.DeduplicateRules(nodeFWRules)); err != nil {
-		slog.Warn("node: firewall sync failed", "err", err)
 	}
 
 	// Decoy server on the loopback fallback dest (the config's VLESS fallback points

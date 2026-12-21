@@ -3431,71 +3431,6 @@ export async function provisionNode(
   return outcome
 }
 
-// ---- Happ Subscriptions ----------------------------------------------------
-
-export interface HappSubscription {
-  id: number
-  name: string
-  url: string
-  enabled: boolean
-  update_interval_min: number
-  last_fetch_at: number
-  last_success_at: number
-  last_error: string
-  node_count: number
-  created_at: number
-}
-
-export interface HappNode {
-  id: number
-  subscription_id: number
-  identity_key: string
-  name: string
-  protocol: string
-  host: string
-  port: number
-  enabled: boolean
-  uri: string
-  last_seen_at: number
-  created_at: number
-  updated_at: number
-}
-
-export const createHappSubscription = (req: { name?: string; url: string }) =>
-  api<{ id: number; node_count: number }>('api/happ/subscriptions', {
-    method: 'POST',
-    body: JSON.stringify(req),
-  })
-
-export const listHappSubscriptions = () =>
-  api<HappSubscription[]>('api/happ/subscriptions')
-
-export const deleteHappSubscription = (id: number) =>
-  api<void>(`api/happ/subscriptions/${id}`, { method: 'DELETE' })
-
-export const syncHappSubscription = (id: number) =>
-  api<{ added: number; updated: number; total: number }>(`api/happ/subscriptions/${id}/sync`, {
-    method: 'POST',
-  })
-
-export const toggleAllHappNodes = (id: number, enabled: boolean) =>
-  api<void>(`api/happ/subscriptions/${id}/toggle-all`, {
-    method: 'POST',
-    body: JSON.stringify({ enabled }),
-  })
-
-export const listHappNodes = () =>
-  api<HappNode[]>('api/happ/nodes')
-
-export const setHappNodeEnabled = (id: number, enabled: boolean) =>
-  api<void>(`api/happ/nodes/${id}/enabled`, {
-    method: 'POST',
-    body: JSON.stringify({ enabled }),
-  })
-
-export const deleteHappNode = (id: number) =>
-  api<void>(`api/happ/nodes/${id}`, { method: 'DELETE' })
-
 // ---- Custom inbounds -------------------------------------------------------
 //
 // Operator-defined listeners that sit beside the three built-in lanes. Each
@@ -3730,7 +3665,19 @@ export interface TorDiagnostics {
   }[]
 }
 
+export interface TorBridgeActivity {
+  available: boolean
+  in_use?: number[]
+  // One-based bridge number for the last successful connection, not a live socket.
+  active?: number
+  last_used_at?: number
+  switched_at?: number
+  failures?: Array<{ bridge: number; at: number; reason: 'failed' | 'disconnected' }>
+}
+
 export interface TorStatus {
+  bridge_activity?: TorBridgeActivity
+  verified_at?: number
   diagnostics_supported?: boolean
   diagnosing?: boolean
   diagnostics?: TorDiagnostics
@@ -4079,126 +4026,27 @@ export const resetConnections = () =>
 export const resetNodeConnections = (id: number) =>
   api<ConnectionsStatus>(`api/nodes/${id}/connections/reset`, { method: 'POST' })
 
-// ---- Master Node Migration --------------------------------------------------
-
-export interface MigrationCheckResult {
-  name: string
-  passed: boolean
-  required: boolean
-  details: string
-  error?: string
-}
-
-export interface MigrationStandbyStats {
-  active_clients: number
-  last_seen_client_at: number
-  switched_at: number
-  sync_failures: number
-  last_sync_at: number
-  traffic_up_standby: number
-  traffic_down_standby: number
-}
-
-export type MigrationPhase =
-  | 'idle'
-  | 'prepare'
-  | 'copying'
-  | 'candidate_ready'
-  | 'switching'
-  | 'standby'
-  | 'completed'
-  | 'error'
-  | 'rolled_back'
-
-export type ServerRole = 'master' | 'candidate' | 'standby' | 'decommissioned'
-
-export interface MigrationSession {
-  id: string
-  phase: MigrationPhase
-  role: ServerRole
-  public_domain: string
-  candidate_addr: string
-  pair_token_expires_at: number
-  created_at: number
-  updated_at: number
-  fenced: boolean
-  dns_type: string
-  dns_record_id?: string
-  dns_zone_id?: string
-  candidate_public_ip?: string
-  old_master_ip?: string
-  checks?: MigrationCheckResult[]
-  standby?: MigrationStandbyStats
-  last_error?: string
-  disaster_recovery?: boolean
-}
-
-export interface StartMigrationResp {
-  pair_token: string
-  install_cmd: string
-  phase: MigrationPhase
-}
-
-export interface VerifyMigrationResp {
-  results: MigrationCheckResult[]
-  ready: boolean
-}
+// ---- Local backup verification --------------------------------------------
 
 export interface BackupHealthView {
   last_backup_at?: string
-  last_successful_rpo: string
-  rpo_seconds: number
+  last_successful_rpo?: string
+  rpo_seconds?: number
   total_local_backups: number
 }
 
 export interface TrialRestoreReport {
-  timestamp: string
-  archive_name: string
-  bytes: number
-  tables_checked: number
-  sqlite_quick_check: string
-  schema_version: number
+  tested_at: string
+  valid: boolean
   users_count: number
-  success: boolean
+  domain: string
   error?: string
 }
 
-export const getMigrationStatus = () => api<MigrationSession>('api/migration/status')
-
-export const startMigration = (data: {
-  candidate_addr: string
-  dns_type: string
-  cf_token?: string
-  cf_zone_id?: string
-}) =>
-  api<StartMigrationResp>('api/migration/start', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  })
-
-export const verifyMigration = () =>
-  api<VerifyMigrationResp>('api/migration/verify', { method: 'POST' })
-
-export const switchMigration = () =>
-  api<{ ok: boolean; phase: MigrationPhase; message: string }>('api/migration/switch', {
-    method: 'POST',
-  })
-
-export const decommissionMigration = (force = false) =>
-  api<{ ok: boolean; phase: MigrationPhase; message: string }>(
-    `api/migration/decommission${force ? '?force=true' : ''}`,
-    { method: 'POST' },
-  )
-
-export const rollbackMigration = () =>
-  api<{ ok: boolean; phase: MigrationPhase; message: string }>('api/migration/rollback', {
-    method: 'POST',
-  })
-
-export const getBackupHealth = () => api<BackupHealthView>('api/migration/backup-status')
+export const getBackupHealth = () => api<BackupHealthView>('api/backup/status')
 
 export const runTrialRestore = () =>
-  api<TrialRestoreReport>('api/migration/trial-restore', { method: 'POST' })
+  api<TrialRestoreReport>('api/backup/trial-restore', { method: 'POST' })
 
 // --- Plugins (internal/plugin) ---
 

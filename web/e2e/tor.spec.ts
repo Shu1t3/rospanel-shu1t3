@@ -121,3 +121,104 @@ test("Tor diagnostics show a paused installer, check configured bridges and neve
   await expect(input).toHaveCount(0);
   expect(posts).toEqual([{ diagnose: true }, { bridges: bridge, replace_only: true }]);
 });
+
+test("Tor service and bootstrap do not certify an expired exit check", async ({ page }) => {
+  const expired = Math.floor(Date.now() / 1000) - 601;
+  let status: TorStatus = {
+    state: "ready", verified_at: expired, mode: "direct", bootstrap: 100,
+    webtunnel_supported: true, install_command: "manual", webtunnel_command: "bridges",
+    diagnostics_supported: true,
+    diagnostics: { checked_at: expired, exit: "ok", exit_ip: "192.0.2.42" },
+  };
+  await page.route("**/api/servers/*/tor", (route) => route.fulfill({ json: status }));
+  await openTor(page);
+
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).last();
+  const verified = page.getByText("Выход через Tor подтверждён.", { exact: true });
+  await expect(page.getByText("Tor запущен.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Подключение к Tor 100%/)).toBeVisible();
+  await expect(verified).toHaveCount(0);
+  await expect(page.getByText("192.0.2.42")).toHaveCount(0);
+  await button("Сохранить").click();
+  await expect(button("Сохранить без проверки Tor")).toBeVisible();
+  await button("Отмена").click();
+
+  status = { ...status, verified_at: Math.floor(Date.now() / 1000), diagnostics: undefined };
+  await button("Обновить").click();
+  await expect(verified).toBeVisible();
+  status = { ...status, state: "stopped" };
+  await button("Обновить").click();
+  await expect(page.getByText("Tor остановлен.", { exact: true })).toBeVisible();
+  await expect(verified).toHaveCount(0);
+  await expect(page.getByText(/Подключение к Tor 100%/)).toHaveCount(0);
+
+  // Older agents have no timestamp and do not support diagnostics.
+  status = { ...status, state: "ready", verified_at: undefined, diagnostics_supported: false };
+  await button("Обновить").click();
+  await expect(verified).toBeVisible();
+  await expect(button("Диагностика Tor")).toHaveCount(0);
+});
+
+test("WebTunnel refreshes open connections separately from bridge history", async ({ page }) => {
+  const now = Math.floor(Date.now() / 1000);
+  const recent = {
+    available: true, in_use: [1, 3], active: 2, last_used_at: now - 60, switched_at: now - 120,
+    failures: [
+      { bridge: 2, at: now - 30, reason: "disconnected" as const },
+      { bridge: 1, at: now - 180, reason: "failed" as const },
+    ],
+  };
+  let status: TorStatus = {
+    state: "running", mode: "webtunnel", webtunnel_supported: true,
+    install_command: "manual", webtunnel_command: "bridges", bridge_activity: recent,
+  };
+  await page.route("**/api/servers/*/tor", (route) => route.fulfill({ json: status }));
+  await openTor(page);
+  const refresh = () => page.getByRole("button", { name: "Обновить", exact: true }).last().click();
+  const current = page.getByText("Мосты с открытыми соединениями · 1, 3", { exact: true });
+  const idle = page.getByText("Сейчас открытых соединений через мосты не видно.");
+  await expect(current).toBeVisible();
+  const last = page.getByText(/Последнее успешное соединение через мост 2/);
+  const switched = page.getByText(/Последняя смена моста/);
+  const history = page.locator("details").filter({ hasText: "Недавние сбои мостов" });
+  await expect(last).toBeVisible();
+  await expect(switched).toBeVisible();
+  await expect(page.getByText("Выход через Tor подтверждён.", { exact: true })).toHaveCount(0);
+  await expect(history.locator("li").first()).toBeHidden();
+  await history.locator("summary").click();
+  await expect(history.locator("li")).toHaveText([/Мост 2 · Соединение прервано/, /Мост 1 · Не удалось подключиться/]);
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await history.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  // No click here. The regular 15 s poll should update activity even with the history open.
+  status = { ...status, bridge_activity: { ...recent, in_use: [] } };
+  await expect(idle).toBeVisible({ timeout: 22_000 });
+  await expect(current).toHaveCount(0);
+  await expect(last).toBeVisible();
+  await expect(history.locator("li").first()).toBeVisible();
+
+  status = { ...status, bridge_activity: { ...recent, available: false } };
+  await refresh();
+  await expect(page.getByText("Данные о соединениях через мосты недоступны.")).toBeVisible();
+  await expect(idle).toHaveCount(0);
+  await expect(current).toHaveCount(0);
+  await expect(last).toHaveCount(0);
+  await expect(switched).toHaveCount(0);
+  await expect(history).toHaveCount(0);
+
+  status = { ...status, bridge_activity: { ...recent, in_use: undefined } };
+  await refresh();
+  await expect(idle).toBeVisible();
+  status = { ...status, bridge_activity: { available: true } };
+  await refresh();
+  const empty = page.getByText("Успешных соединений через мосты пока нет.");
+  await expect(empty).toBeVisible();
+  status = { ...status, bridge_activity: undefined };
+  await refresh();
+  await expect(empty).toHaveCount(0);
+  status = { ...status, mode: "direct", bridge_activity: recent };
+  await refresh();
+  await expect(page.getByText("Заменить мосты WebTunnel", { exact: true })).toHaveCount(0);
+  await expect(last).toHaveCount(0);
+  await expect(history).toHaveCount(0);
+});

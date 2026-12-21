@@ -114,8 +114,6 @@ type Manager struct {
 	deviceCheckedAt atomic.Int64
 	// winbackAt is when the win-back sweep last ran (unix); it runs hourly.
 	winbackAt atomic.Int64
-	// billingStandby disables financial background actions on a standby master.
-	billingStandby atomic.Bool
 	// surveyAt is when the churn survey sweep last ran (unix); hourly too.
 	surveyAt atomic.Int64
 
@@ -512,7 +510,6 @@ type Manager struct {
 	nodeTraffic nodeTrafficCache
 	nodeAlerts  map[int64]*nodeAlertState
 
-	fenced atomic.Bool
 	// alerts is the operator's alert rules' state (manager_alerts.go).
 	alerts alertEngine
 

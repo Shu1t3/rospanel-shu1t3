@@ -36,7 +36,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-c
       arm64) XF=Xray-linux-arm64-v8a.zip; SHA=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac \
- && curl -sL -o /tmp/x.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/${XF}" \
+ && curl -fSL --connect-timeout 20 --max-time 240 --speed-limit 1024 --speed-time 45 --retry 2 \
+      -o /tmp/x.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/${XF}" \
  && echo "${SHA}  /tmp/x.zip" | sha256sum -c - \
  && unzip -o /tmp/x.zip -d /usr/local/bin xray \
  && chmod +x /usr/local/bin/xray
@@ -44,7 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-c
 # 4) Runtime image (built for the target platform).
 FROM debian:stable-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      nftables iptables ca-certificates \
+      nftables iptables iproute2 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/rospanel /usr/local/bin/rospanel
 COPY --from=xray /usr/local/bin/xray /usr/local/bin/xray

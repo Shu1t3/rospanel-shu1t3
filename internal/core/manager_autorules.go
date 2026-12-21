@@ -122,9 +122,6 @@ func (m *Manager) RunAutoRulesLoop(ctx context.Context) {
 // the external system for the accounts the bot does not reach while a webhook takes
 // user.auto_message.
 func (m *Manager) RunAutoRules(now int64) {
-	if m.billingStandby.Load() || m.IsFenced() {
-		return
-	}
 	set, err := m.Settings()
 	if err != nil {
 		return

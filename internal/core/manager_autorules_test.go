@@ -87,19 +87,6 @@ func TestAutoRuleNoConnect(t *testing.T) {
 	if err := m.SaveAutoRule(r); err != nil {
 		t.Fatal(err)
 	}
-	m.SetFenced(true)
-	m.RunAutoRules(now.Unix())
-	if got := sent(); len(got) != 0 {
-		t.Fatalf("messages during cutover: %+v", got)
-	}
-	wBefore, err := st.GetWalletLite(due)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if wBefore.PromoID != 0 {
-		t.Fatal("promo issued during cutover")
-	}
-	m.SetFenced(false)
 	m.RunAutoRules(now.Unix())
 	got := sent()
 	if len(got) != 1 || got[0].chat != 101 || !strings.Contains(got[0].text, "Привет, due!") || strings.Contains(got[0].text, "{code}") {

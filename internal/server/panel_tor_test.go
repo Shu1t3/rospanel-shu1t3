@@ -6,11 +6,27 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/core"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/nodeapi"
+	"github.com/Shu1t3/rospanel-shu1t3/scripts"
 )
+
+func checkTorExpiry(t *testing.T, out *nodeapi.SyncResponse) {
+	t.Helper()
+	if out.TorInstall == "" && out.TorWebTunnel == nil && out.TorMaintenance == nil {
+		if out.TorExpiresAt != 0 {
+			t.Fatal("Tor deadline without a command")
+		}
+		return
+	}
+	now := time.Now().Unix()
+	if out.TorExpiresAt <= now || out.TorExpiresAt > now+90 {
+		t.Fatalf("Tor command expiry %d outside delivery window", out.TorExpiresAt)
+	}
+}
 
 func TestPanelTorInstall(t *testing.T) {
 	h, m, st := nodeAPITestServer(t)
@@ -63,6 +79,7 @@ func TestPanelTorInstall(t *testing.T) {
 		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &out) != nil {
 			t.Fatalf("sync: %d %s", resp.Code, resp.Body)
 		}
+		checkTorExpiry(t, &out)
 		return out.TorInstall
 	}
 	if syncNode("absent", "") != "" {
@@ -143,6 +160,12 @@ func TestPanelTorWebTunnel(t *testing.T) {
 			status.WebTunnelSupported != supported || status.Manual == "" {
 			t.Fatalf("incorrect response: %s (%v), %v", status.State, status.WebTunnelSupported, err)
 		}
+		if state == "running" && (status.BridgeActivity == nil || status.BridgeActivity.Active != 2 || len(status.BridgeActivity.Failures) != 1 || status.BridgeActivity.SwitchedAt != 123) {
+			t.Fatal("missing bridge activity")
+		}
+		if state == "pending" && status.BridgeActivity != nil {
+			t.Fatal("pending bridge activity")
+		}
 		if state == "installing" && (status.Mode != "webtunnel" || status.Bootstrap == nil || *status.Bootstrap != 42) {
 			t.Fatal("missing progress")
 		}
@@ -154,6 +177,7 @@ func TestPanelTorWebTunnel(t *testing.T) {
 		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &out) != nil || out.TorInstall != "" {
 			t.Fatal("sync failed or legacy install requested")
 		}
+		checkTorExpiry(t, &out)
 		return out
 	}
 	syncNode("absent", "", nil)
@@ -189,7 +213,10 @@ func TestPanelTorWebTunnel(t *testing.T) {
 	}
 	check("GET", "", 200, "installing", true)
 	details.DiagnosticsSupported = true
+	details.SampledAt = time.Now().Unix()
+	details.BridgeActivity = &torinstaller.BridgeActivity{Available: true, Active: 2, LastUsedAt: 124, SwitchedAt: 123, Failures: []torinstaller.BridgeFailure{{Bridge: 1, Reason: "failed", At: 122}}}
 	syncNode("running", cmd.ID, details)
+	check("GET", "", 200, "running", true)
 	check("POST", `{"diagnose":true}`, 200, "pending", true)
 	resp := syncNode("running", cmd.ID, details)
 	diag := resp.TorMaintenance

@@ -21,6 +21,9 @@ func (i *Installer) startDiagnostics(ctx context.Context, run func(context.Conte
 		return
 	}
 	i.diagnosing, i.result = true, nil
+	if i.state == "ready" {
+		i.state = "running"
+	}
 	i.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
@@ -39,6 +42,7 @@ func (i *Installer) startDiagnostics(ctx context.Context, run func(context.Conte
 				i.state = "stopped"
 			case result.Exit == "ok":
 				i.state = "ready"
+				i.verified = i.checked
 			default:
 				i.state = "running"
 			}
@@ -56,7 +60,11 @@ func (i *Installer) startDiagnostics(ctx context.Context, run func(context.Conte
 func (i *Installer) DiagnosticStatus() (bool, *Diagnostics) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.result != nil && time.Since(time.Unix(i.result.CheckedAt, 0)) > 10*time.Minute {
+	return i.diagnosticStatusLocked()
+}
+
+func (i *Installer) diagnosticStatusLocked() (bool, *Diagnostics) {
+	if i.result != nil && time.Since(time.Unix(i.result.CheckedAt, 0)) >= VerificationTTL {
 		i.result = nil
 	}
 	return i.diagnosing, i.result

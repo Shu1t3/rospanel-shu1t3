@@ -81,12 +81,6 @@ const nodeMemoryShare = 0.25
 // node.json, so a restart re-reads the identity it already has and a spent join
 // token in a stale compose file changes nothing.
 func runNodeAgent(dataDir string) {
-	if restart, err := repairNodeServiceFirewallAccess(); err != nil {
-		log.Printf("node: systemd firewall access repair: %v", err)
-	} else if restart {
-		log.Print("node: systemd firewall access updated — restarting under the new sandbox")
-		return // the generated unit has Restart=always
-	}
 	logMemoryLimit(tuning.SetMemoryLimit(nodeMemoryShare, xray.MemoryLimit))
 	if joinURL := strings.TrimSpace(os.Getenv("ROSPANEL_JOIN")); joinURL != "" {
 		if _, err := nodeagent.LoadIdentity(dataDir); err != nil {
@@ -121,7 +115,7 @@ func isTrue(v string) bool {
 // runNodeInstall joins the node to the panel and installs the systemd unit.
 func runNodeInstall(dataDir string, args []string) {
 	var joinURL string
-	insecure := false
+	insecure, setupUFW := false, false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--join":
@@ -129,6 +123,8 @@ func runNodeInstall(dataDir string, args []string) {
 				joinURL = args[i+1]
 				i++
 			}
+		case "--setup-ufw":
+			setupUFW = true
 		case "--insecure":
 			insecure = true
 		default:
@@ -142,6 +138,10 @@ func runNodeInstall(dataDir string, args []string) {
 	}
 	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
 		log.Fatal("node install: run as root (sudo)")
+	}
+
+	if setupUFW {
+		setupInstallFirewall()
 	}
 
 	// Prefer the fixed system data dir for a real install so the systemd unit and
@@ -215,7 +215,7 @@ func installNodeSystemd(dataDir string) {
 		"AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN\n" +
 		"NoNewPrivileges=yes\n" +
 		"ProtectSystem=strict\n" +
-		"ReadWritePaths=/usr/local/bin /etc/systemd/system -/etc/ufw -/var/lib/ufw -/lib/ufw\n" +
+		"ReadWritePaths=/usr/local/bin /etc/systemd/system\n" +
 		"ProtectHome=yes\n" +
 		"PrivateTmp=yes\n" +
 		"ProtectControlGroups=yes\n" +
@@ -289,7 +289,7 @@ func printNodeUsage(w *os.File) {
 	fmt.Fprint(w, `rospanel node — run this server as a panel-managed VPN node
 
 Usage:
-  rospanel node install --join '<url>' [--insecure]   join a panel and install the service
+  rospanel node install --join '<url>' [--insecure] [--setup-ufw]   join a panel and install the service
   rospanel node run                                    run the node agent (systemd entry)
   rospanel node set-panel <url>                        point the node at a new panel URL
   rospanel node status                                 show local node status

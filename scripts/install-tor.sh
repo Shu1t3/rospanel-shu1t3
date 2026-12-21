@@ -196,16 +196,27 @@ configure_apparmor() {
 
 listeners() { ss -H -ltnp 'sport = :9050'; }
 
-check_tor() {
-	local sockets pid attempt
-	pid=$(systemctl show -p MainPID --value tor@default.service)
+check_listener() {
+	local pid=$1 sockets
 	sockets=$(listeners)
 	[[ $pid =~ ^[1-9][0-9]*$ && $sockets != *$'\n'* &&
+		$sockets != *pid=*pid=* &&
 		$sockets == *"pid=$pid,"* && $(awk '{print $4}' <<<"$sockets") == 127.0.0.1:9050 ]] ||
 		die "Expected only tor@default listening on 127.0.0.1:9050"
+}
+
+check_tor() {
+	local pid attempt
+	pid=$(systemctl show -p MainPID --value tor@default.service)
+	check_listener "$pid"
 	for attempt in {1..6}; do
 		if curl -q -fsS --noproxy '' --proxy socks5h://127.0.0.1:9050 --max-time 20 \
 			https://check.torproject.org/api/ip | jq -e '.IsTor == true' >/dev/null; then
+			# Bootstrap can take minutes. Never certify a replacement service
+			# or a socket shared with another process during the check.
+			[[ $(systemctl show -p MainPID --value tor@default.service) == "$pid" ]] ||
+				die "Tor restarted during exit verification. Retry --check"
+			check_listener "$pid"
 			echo "Tor client ready (IsTor=true)"
 			return
 		fi
@@ -234,6 +245,9 @@ finish_install() {
 }
 
 install_client() (
+	# The parent shell owns the flock until this subshell exits. A helper
+	# that survives setup must not keep the next bridge replacement locked.
+	exec 9>&-
 	# Keep EXIT state in this private subshell. Bash can unwind function
 	# locals before invoking the trap when a nested command fails under -e.
 	config=$1

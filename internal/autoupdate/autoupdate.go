@@ -36,7 +36,6 @@ import (
 
 // Panel is the slice of core.Manager this needs.
 type Panel interface {
-	IsFenced() bool           // a migration cutover must finish before an automatic install
 	Location() *time.Location // the cron is evaluated in the panel's timezone
 	RequestAllNodesUpdate() (int, error)
 	RequestOutdatedNodesUpdate(current string) (int, error)
@@ -127,9 +126,6 @@ func (s *Service) maybeUpdate(ctx context.Context) {
 // RunOnce makes one attempt and records its outcome. On an install it ends by
 // restarting the service, so nothing after it runs in this process.
 func (s *Service) RunOnce(ctx context.Context, nodes bool) string {
-	if s.panel.IsFenced() {
-		return "fenced"
-	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	prev := ""

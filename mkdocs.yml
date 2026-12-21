@@ -86,7 +86,7 @@ plugins:
 
 nav:
   - Overview: index.md
-  - Переезд мастера: migration.md
+  - Обновление и восстановление: migration.md
   - Мульти-хоп: multihop.md
   - Tor: tor.md
   - API: api/index.md

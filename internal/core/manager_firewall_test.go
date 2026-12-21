@@ -1,124 +1,46 @@
 package core
 
 import (
-	"path/filepath"
-	"sort"
+	"slices"
 	"testing"
 
+	"github.com/Shu1t3/rospanel-shu1t3/internal/awg"
+	"github.com/Shu1t3/rospanel-shu1t3/internal/hostfw"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
-	"github.com/Shu1t3/rospanel-shu1t3/internal/store"
+	"github.com/Shu1t3/rospanel-shu1t3/internal/xray"
 )
 
-func TestHostFirewallRules(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
+func TestMasterFirewallSpec(t *testing.T) {
+	set := &model.Settings{VLESSPort: 443, HysteriaEnabled: true, AWGPort: 40123, MieruEnabled: true, MieruPort: 19001,
+		// The panel intentionally normalizes old UDP preferences to TCP.
+		MieruTransport: model.MieruUDP, MTProtoEnabled: true, MTProtoPort: 19002}
+	cfg := &xray.Config{Inbounds: []xray.Inbound{
+		{Tag: xray.TagHysteria, Protocol: "hysteria", Port: 9443},
+		{Tag: "custom", Protocol: "hysteria", Port: 11443},
+		{Tag: "local", Protocol: "vless", Listen: "127.0.0.1", Port: 8080},
+	}}
+	got := masterFirewallSpec(set, cfg, true, []int{12345})
+	want := []hostfw.Port{hostfw.UDP(9443), hostfw.UDP(11443), hostfw.TCP(80), hostfw.TCP(443), hostfw.UDP(40123), hostfw.TCP(19001), hostfw.TCP(19002), hostfw.UDP(12345)}
+	if !slices.Equal(got.Ports, want) || !slices.Equal(got.Forward, []string{awg.Iface}) {
+		t.Fatalf("firewall: %+v", got)
 	}
-	defer st.Close()
-
-	// Configure settings
-	if err := st.SetVLESSPort(443); err != nil {
-		t.Fatalf("set vless port: %v", err)
-	}
-	if err := st.SetProtocolEnabled("vless", true); err != nil {
-		t.Fatalf("set vless enabled: %v", err)
-	}
-	if err := st.SetRealityPorts(8443, "dest.com:443"); err != nil {
-		t.Fatalf("set reality ports: %v", err)
-	}
-	if err := st.SetProtocolEnabled("reality", true); err != nil {
-		t.Fatalf("set reality enabled: %v", err)
-	}
-	if err := st.SetHysteriaPorts(9443, 20000, 25000, "10s", ""); err != nil {
-		t.Fatalf("set hysteria ports: %v", err)
-	}
-	if err := st.SetProtocolEnabled("hysteria2", true); err != nil {
-		t.Fatalf("set hysteria enabled: %v", err)
-	}
-	if err := st.SetProtocolEnabled("awg", true); err != nil {
-		t.Fatalf("set awg enabled: %v", err)
-	}
-	if err := st.SetAWGConfig(40123, "", ""); err != nil {
-		t.Fatalf("set awg config: %v", err)
-	}
-
-	if err := st.SetMieruConfig(19001, model.MieruTCP, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetProtocolEnabled("mieru", true); err != nil {
-		t.Fatal(err)
-	}
-
-	// Add custom inbounds
-	_, err = st.CreateInbound(model.Inbound{
-		ServerID: model.LocalNodeID,
-		Name:     "custom-ss",
-		Protocol: model.InbShadowsocks,
-		Port:     10443,
-		Enabled:  true,
-	})
-	if err != nil {
-		t.Fatalf("create custom inbound: %v", err)
-	}
-
-	_, err = st.CreateInbound(model.Inbound{
-		ServerID: model.LocalNodeID,
-		Name:     "custom-hy",
-		Protocol: model.InbHysteria,
-		Port:     11443,
-		Enabled:  true,
-		Opts: model.InboundOpts{
-			HopStart: 30000,
-			HopEnd:   35000,
-		},
-	})
-	if err != nil {
-		t.Fatalf("create custom hy inbound: %v", err)
-	}
-
-	rules, err := HostFirewallRules(st)
-	if err != nil {
-		t.Fatalf("HostFirewallRules failed: %v", err)
-	}
-
-	var formatted []string
-	for _, r := range rules {
-		formatted = append(formatted, r.Format())
-	}
-	sort.Strings(formatted)
-
-	expected := []string{
-		"10443/tcp",
-		"11443/udp",
-		"20000:25000/udp",
-		"19001/tcp",
-		"30000:35000/udp",
-		"40123/udp",
-		"443/tcp",
-		"80/tcp",
-		"8443/tcp",
-		"9443/udp",
-	}
-	sort.Strings(expected)
-
-	if len(formatted) != len(expected) {
-		t.Fatalf("rules length %d, want %d: got %v", len(formatted), len(expected), formatted)
-	}
-	for i := range expected {
-		if formatted[i] != expected[i] {
-			t.Errorf("rule[%d] = %q, want %q", i, formatted[i], expected[i])
-		}
+	set.HysteriaEnabled, set.MieruEnabled, set.MTProtoEnabled = false, false, false
+	got = masterFirewallSpec(set, cfg, false, nil)
+	if !slices.Equal(got.Ports, []hostfw.Port{hostfw.UDP(11443), hostfw.TCP(80), hostfw.TCP(443)}) || len(got.Forward) != 0 {
+		t.Fatalf("disabled: %+v", got)
 	}
 }
 
-func TestEnsureHostFirewall(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test_sync.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
+func TestMieruHostPortTransport(t *testing.T) {
+	for _, tc := range []struct{ transport, want string }{
+		{model.MieruTCP, "19001/tcp"}, {model.MieruUDP, "19001/udp"},
+	} {
+		ports := MieruHostPort(19001, tc.transport)
+		if len(ports) != 1 || ports[0].String() != tc.want {
+			t.Errorf("%s: got %v, want %s", tc.transport, ports, tc.want)
+		}
 	}
-	defer st.Close()
-
-	if err := EnsureHostFirewall(st); err != nil {
-		t.Logf("EnsureHostFirewall returned (expected on non-linux/non-root): %v", err)
+	if ports := MieruHostPort(0, model.MieruTCP); len(ports) != 0 {
+		t.Errorf("disabled listener: %v", ports)
 	}
 }

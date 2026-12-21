@@ -286,14 +286,17 @@ func (rt *Router) writeNodeSync(w http.ResponseWriter, r *http.Request, nodeID, 
 		// arrives or the waiter gives up, so a probe that misses one round trip is
 		// simply asked again on the next.
 		resp.ProbePorts = rt.mgr.NodeProbePorts(nodeID)
-		if cmd := rt.mgr.NodeTorInstall(nodeID); cmd.Diagnose || cmd.ReplaceOnly {
-			resp.TorMaintenance = &cmd
+		if cmd := rt.mgr.NodeTorInstall(nodeID); cmd.ID != "" {
 			w.Header().Set("Cache-Control", "no-store")
-		} else if cmd.Bridges != "" {
-			resp.TorWebTunnel = &cmd
-			w.Header().Set("Cache-Control", "no-store")
-		} else {
-			resp.TorInstall = cmd.ID
+			resp.TorExpiresAt = cmd.ExpiresAt
+			switch {
+			case cmd.Diagnose || cmd.ReplaceOnly:
+				resp.TorMaintenance = &cmd
+			case cmd.Bridges != "":
+				resp.TorWebTunnel = &cmd
+			default:
+				resp.TorInstall = cmd.ID
+			}
 		}
 		// A candidate config an operator is waiting on a verdict for. Like the probes
 		// it is not "taken": it stays pending until answered or abandoned, so missing

@@ -30,7 +30,6 @@ import (
 	"github.com/Shu1t3/rospanel-shu1t3/internal/hostfw"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/http80"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/logbuf"
-	"github.com/Shu1t3/rospanel-shu1t3/internal/migration"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/model"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/naive"
 	"github.com/Shu1t3/rospanel-shu1t3/internal/netinfo"
@@ -51,7 +50,10 @@ import (
 // runServer is the default (no-subcommand) path: boot the store, obtain a cert,
 // generate the Xray config, start the background loops and serve the admin API +
 // masquerade/subscription surface until a termination signal arrives.
-func runServer(dataDir string) {
+func runServer(dataDir string, legacyCandidate bool) {
+	if err := checkMasterStartup(dataDir, legacyCandidate); err != nil {
+		log.Fatalf("startup: %v", err)
+	}
 	splitServerLog(dataDir) // the master: lines about its servers go to their logs
 	log.Printf("startup: RosPanel %s booting (data dir %s)", version.Version, dataDir)
 	logMemoryLimit(tuning.SetMemoryLimit(panelMemoryShare, xray.MemoryLimit))
@@ -94,6 +96,12 @@ func runServer(dataDir string) {
 		log.Fatalf("database: %v", err)
 	}
 
+	// Either recovery path can restore a legacy writer role along with
+	// the database. Do not start a second writer from a standby archive.
+	if err := checkMasterStartup(dataDir, legacyCandidate); err != nil {
+		log.Fatalf("startup after database recovery: %v", err)
+	}
+
 	// After any staged restore has put the real secrets.key in place, load it —
 	// doing this before ApplyPending would pin a freshly-generated key in memory
 	// that the restore then overwrites on disk, breaking decryption.
@@ -109,6 +117,9 @@ func runServer(dataDir string) {
 	defer st.Close()
 	if err := st.ReencryptSensitiveFields(); err != nil {
 		log.Printf("[WARN] reencrypt secrets: %v", err)
+	}
+	if err := st.ImportLegacyHapp(); err != nil {
+		log.Printf("[WARN] import legacy Happ subscriptions: %v", err)
 	}
 	// The VLESS-XHTTP-TLS lane's secret path, made once, before any config is built.
 	if err := st.EnsureXHTTPPath(auth.RandomXHTTPPath); err != nil {
@@ -226,14 +237,6 @@ func runServer(dataDir string) {
 	sup.SetOnAccess(mgr.RecordLocalAccess) // track online status + connection IPs
 	sup.SetOnLane(mgr.RecordLocalLane)     // per-user time on each protocol
 	mgr.StartSysstat(dataDir)              // host metrics for the dashboard
-	isStandby := false
-	if sm, err := migration.NewStateManager(dataDir); err == nil {
-		if sm.GetSession().Role == migration.RoleStandby {
-			isStandby = true
-			log.Print("service: server running in STANDBY role (control plane proxied, background tasks paused)")
-		}
-	}
-	mgr.SetBillingStandby(isStandby)
 	// Blocklists for abuse detection. Cached copies load synchronously (fast, local),
 	// so matching works from the first access-log line; downloads run in background
 	// and a failure leaves the matcher empty rather than holding up the boot.
@@ -308,6 +311,7 @@ func runServer(dataDir string) {
 	// Writes the buffered access-log sightings. RecordAccess only buffers, so this
 	// is what actually persists who connected from where.
 	runBG("access flush", accessFlushLoop(mgr))
+	runBG("Tor bridges", mgr.RunBridgeMonitor)
 	// Puts back the ports a firewall reload took out of the host firewall (hostfw).
 	runBG("hostfw", func(ctx context.Context) { hostfw.Keep(ctx, time.Minute) })
 	runBG("reverse route firewall", mgr.KeepReverseGuard)
@@ -319,38 +323,36 @@ func runServer(dataDir string) {
 		tick(ctx, 5*time.Minute, func() { safeTick("ip bans", mgr.ResyncIPBans) })
 	})
 
-	if !isStandby {
-		// Hold legacy API keys to the exact methods their previous permissions opened.
-		if n, err := server.ConvertLegacyAPIKeys(mgr.Store()); err != nil {
-			log.Printf("api keys: %v", err)
-		} else if n > 0 {
-			log.Printf("api keys: %d converted to explicit API methods", n)
-		}
-		if err := mgr.EnsureMiniAppPath(); err != nil {
-			log.Printf("mini app: %v", err)
-		}
-		runBG("blacklist", mgr.RunBlacklistLoop)
-		runBG("automatic messages", mgr.RunAutoRulesLoop)
-		runBG("auto update", autoupdate.New(mgr, st, dataDir).Run)
-		// Payment polling fallback: reconciles pending provider orders in case a webhook
-		// was missed. Idles cheaply when there are no pending orders.
-		runBG("payment poll", paymentPollLoop(mgr))
-		runBG("external subscriptions", mgr.RunExtSubLoop) // re-read hourly
-		// Scheduled local backups. Independent of Telegram, so an operator with no bot
-		// still gets automatic backups; idles until a cron is set in Settings.
-		runBG("auto backup", autobackup.New(mgr, st, dataDir).Run)
-		// All three bots reach Telegram through the same egress.
-		runBG("telegram", func(ctx context.Context) {
-			mgr.AwaitTelegramEgress(ctx)
-			go telegram.New(mgr, st, dataDir).Run(ctx)
-			go telegram.NewUser(mgr, st).Run(ctx)
-			go telegram.NewSupport(mgr, st).Run(ctx)
-			<-ctx.Done() // the three bots stop with it
-		})
-		// Broadcast delivery.
-		runBG("broadcasts", telegram.NewBroadcast(st, dataDir).Run)
-		runBG("scheduled", mgr.RunScheduledLoop) // broadcasts set for later, the monthly summary
+	// Hold legacy API keys to the exact methods their previous permissions opened.
+	if n, err := server.ConvertLegacyAPIKeys(mgr.Store()); err != nil {
+		log.Printf("api keys: %v", err)
+	} else if n > 0 {
+		log.Printf("api keys: %d converted to explicit API methods", n)
 	}
+	if err := mgr.EnsureMiniAppPath(); err != nil {
+		log.Printf("mini app: %v", err)
+	}
+	runBG("blacklist", mgr.RunBlacklistLoop)
+	runBG("automatic messages", mgr.RunAutoRulesLoop)
+	runBG("auto update", autoupdate.New(mgr, st, dataDir).Run)
+	// Payment polling fallback: reconciles pending provider orders in case a webhook
+	// was missed. Idles cheaply when there are no pending orders.
+	runBG("payment poll", paymentPollLoop(mgr))
+	runBG("external subscriptions", mgr.RunExtSubLoop) // re-read hourly
+	// Scheduled local backups. Independent of Telegram, so an operator with no bot
+	// still gets automatic backups; idles until a cron is set in Settings.
+	runBG("auto backup", autobackup.New(mgr, st, dataDir).Run)
+	// All three bots reach Telegram through the same egress.
+	runBG("telegram", func(ctx context.Context) {
+		mgr.AwaitTelegramEgress(ctx)
+		go telegram.New(mgr, st, dataDir).Run(ctx)
+		go telegram.NewUser(mgr, st).Run(ctx)
+		go telegram.NewSupport(mgr, st).Run(ctx)
+		<-ctx.Done() // the three bots stop with it
+	})
+	// Broadcast delivery.
+	runBG("broadcasts", telegram.NewBroadcast(st, dataDir).Run)
+	runBG("scheduled", mgr.RunScheduledLoop) // broadcasts set for later, the monthly summary
 
 	handler, err := server.New(mgr, secret, set.DecoyTemplate, dataDir)
 	if err != nil {

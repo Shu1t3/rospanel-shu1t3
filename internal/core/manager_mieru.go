@@ -219,9 +219,6 @@ func (m *Manager) claimMieruPort(set *model.Settings) {
 	}
 	set.MieruPort, set.MieruTransport = kept, transport
 	m.ensureLocalConnGuard() // the new public port joins the per-IP guard
-	if err := EnsureHostFirewall(m.store); err != nil {
-		logErr("mieru: firewall sync failed", "err", err)
-	}
 }
 
 // defaultMieruPort is a server's mieru port when none was chosen: a port in the pick

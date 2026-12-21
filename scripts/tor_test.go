@@ -153,3 +153,18 @@ func TestTorDiagnosticLifetime(t *testing.T) {
 		t.Fatal("old exit after restart")
 	}
 }
+
+func TestTorExitVerificationExpiresDespiteFreshPID(t *testing.T) {
+	for _, diagnosed := range []bool{false, true} {
+		i := Installer{state: "ready", checked: time.Now(), pid: "17", verified: time.Now().Add(-VerificationTTL)}
+		if diagnosed {
+			i.result = &Diagnostics{CheckedAt: i.verified.Unix(), Exit: "ok"}
+		}
+		if got := i.status("managed", nil); got != "running" {
+			t.Fatalf("expired ready state: %s", got)
+		}
+		if _, result := i.DiagnosticStatus(); result != nil {
+			t.Fatal("expired exit retained")
+		}
+	}
+}

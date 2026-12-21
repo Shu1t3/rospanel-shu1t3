@@ -228,14 +228,6 @@ var auditActions = map[string]auditRoute{
 	"POST /api/nodes/update-all":             set("nodesUpdateAll"),
 	"POST /api/nodes/{id}/provision":         set("nodeProvision"),
 
-	// Happ subscriptions and imported proxy nodes.
-	"POST /api/happ/subscriptions":                 set("happSubscriptionAdded"),
-	"DELETE /api/happ/subscriptions/{id}":          set("happSubscriptionDeleted"),
-	"POST /api/happ/subscriptions/{id}/sync":       set("happSubscriptionSynced"),
-	"POST /api/happ/subscriptions/{id}/toggle-all": set("happNodeToggled"),
-	"POST /api/happ/nodes/{id}/enabled":            set("happNodeToggled"),
-	"DELETE /api/happ/nodes/{id}":                  set("happNodeDeleted"),
-
 	"POST /api/servers/{id}/tor": set("torInstall"),
 
 	// Custom inbounds. Each of these opens, changes or closes a public listener on a
@@ -259,26 +251,21 @@ var auditActions = map[string]auditRoute{
 
 	// The panel itself. The backup download is a GET, but it hands over a file
 	// containing every secret the panel holds — that is worth a row.
-	"GET /api/backup":                   act(model.AuditBackupTaken),
-	"POST /api/backup/inspect":          skip, // read-only: inspects an uploaded file, changes nothing
-	"POST /api/restore":                 act(model.AuditRestored),
-	"POST /api/reset":                   act(model.AuditFactoryReset),
-	"POST /api/update":                  act(model.AuditUpdated),
-	"POST /api/update/auto":             set("autoUpdate"),
-	"POST /api/reach":                   set("reach"),
-	"POST /api/nodes/{id}/reach":        skip, // measures, changes nothing
-	"POST /api/xray/restart":            act(model.AuditXrayRestarted),
-	"POST /api/panel/restart":           act(model.AuditPanelRestarted),
-	"POST /api/migration/start":         set("migration"),
-	"POST /api/migration/verify":        skip, // read-only verification
-	"POST /api/migration/switch":        set("migration"),
-	"POST /api/migration/decommission":  set("migration"),
-	"POST /api/migration/rollback":      set("migration"),
-	"POST /api/migration/trial-restore": skip, // sandboxed trial restore test
-	"POST /api/stats/reset":             act(model.AuditStatsReset),
-	"POST /api/alerts":                  set("alertAdded"),
-	"PUT /api/alerts/{id}":              set("alertChanged"),
-	"DELETE /api/alerts/{id}":           set("alertDeleted"),
+	"GET /api/backup":                act(model.AuditBackupTaken),
+	"POST /api/backup/inspect":       skip, // read-only: inspects an uploaded file, changes nothing
+	"POST /api/restore":              act(model.AuditRestored),
+	"POST /api/reset":                act(model.AuditFactoryReset),
+	"POST /api/update":               act(model.AuditUpdated),
+	"POST /api/update/auto":          set("autoUpdate"),
+	"POST /api/reach":                set("reach"),
+	"POST /api/nodes/{id}/reach":     skip, // measures, changes nothing
+	"POST /api/xray/restart":         act(model.AuditXrayRestarted),
+	"POST /api/panel/restart":        act(model.AuditPanelRestarted),
+	"POST /api/backup/trial-restore": skip, // sandboxed trial restore test
+	"POST /api/stats/reset":          act(model.AuditStatsReset),
+	"POST /api/alerts":               set("alertAdded"),
+	"PUT /api/alerts/{id}":           set("alertChanged"),
+	"DELETE /api/alerts/{id}":        set("alertDeleted"),
 
 	// The caller's own sessions. Ending one is a security action worth a row of its
 	// own; listing them is a read.

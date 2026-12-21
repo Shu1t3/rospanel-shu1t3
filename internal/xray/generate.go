@@ -73,9 +73,6 @@ type Options struct {
 	ServerID int64
 	Access   map[int64]model.Access
 
-	// HappOutbounds are imported proxy endpoints from Happ subscriptions used as Xray outbounds.
-	HappOutbounds []Outbound
-
 	// FrontVLESS puts the TCP-TLS lane behind the panel's front (see tlsfront): Xray
 	// listens on VLESSInnerAddr (inner.go) and takes a PROXY header, and the front holds the
 	// public port. Only the process that runs the front sets it — a node's agent moves
@@ -376,9 +373,6 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 	if set.WarpEnabled && !warpActive {
 		unusable["warp"] = true
 	}
-
-	// Happ subscription egress outbounds (VLESS/VMess/Trojan/SS/Hysteria2).
-	outbounds = append(outbounds, opts.HappOutbounds...)
 
 	// One Observatory probes every health-checked egress (every active lane + Opera)
 	// so their balancers can route round a failed probe — to the fallback when every
