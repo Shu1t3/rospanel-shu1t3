@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.17.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.16.0...v5.17.0) (2026-12-21)
+
+
+### Features
+
+* **tor:** show active WebTunnel bridges, switch times and failure history ([b9dd91c](https://github.com/Shu1t3/rospanel-shu1t3/commit/b9dd91c4c2187b0e674afaaadfe861f04326e488))
+
 ## [5.16.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.15.0...v5.16.0) (2026-12-18)
 
 
