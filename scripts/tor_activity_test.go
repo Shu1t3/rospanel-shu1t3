@@ -94,7 +94,9 @@ func TestBridgeControl(t *testing.T) {
 	for _, streams := range []string{"250-stream-status=\r\n", "250+stream-status=\r\n2 SUCCEEDED 8 private:443\r\n.\r\n"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		client, server := net.Pipe()
-		server.SetDeadline(time.Now().Add(3 * time.Second))
+		if err := server.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		done := make(chan struct{})
 		var m bridgeMonitor
 		go func() {

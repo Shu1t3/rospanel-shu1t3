@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Active is the first hop of the most recent successful application stream.
+// BridgeActivity tracks open streams, the last successful first hop and failures.
 // Several circuits may be built at once, including idle standby circuits.
 type BridgeActivity struct {
 	Available  bool            `json:"available"`
@@ -224,7 +224,7 @@ func readEvents(ctx context.Context, c net.Conn, cookie []byte, idx *bridgeIndex
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	c.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	if len(cookie) != 32 {
 		return
 	}
@@ -255,7 +255,7 @@ func readEvents(ctx context.Context, c net.Conn, cookie []byte, idx *bridgeIndex
 		case line == ".":
 			initial = ""
 		case line == "250 OK":
-			c.SetDeadline(time.Time{})
+			_ = c.SetDeadline(time.Time{})
 			emit(bridgeEvent{Kind: "connected"})
 			for n, count := range idx.counts {
 				if count > 0 {
@@ -299,7 +299,7 @@ func bridgeHelper() {
 	// The parent holds stdin open for the lifetime of the monitor.
 	go func() {
 		var b [1]byte
-		os.Stdin.Read(b[:])
+		_, _ = os.Stdin.Read(b[:]) // Data, EOF and errors all end the session.
 		cancel()
 	}()
 	_, _, cfg := readConfig("/etc/tor/torrc")
@@ -307,7 +307,7 @@ func bridgeHelper() {
 		return
 	}
 	enc := json.NewEncoder(os.Stdout)
-	watchControl(ctx, cfg, func(e bridgeEvent) {
+	_ = watchControl(ctx, cfg, func(e bridgeEvent) {
 		if enc.Encode(e) != nil {
 			cancel()
 		}
@@ -348,7 +348,7 @@ func monitorSession(ctx context.Context, cfg []byte, emit func(bridgeEvent)) {
 		emit(e)
 	}
 	in.Close()
-	cmd.Wait()
+	_ = cmd.Wait() // The monitor reconnects on every helper exit.
 }
 
 // Forget the old ordinals as soon as a change is observed, even if the
