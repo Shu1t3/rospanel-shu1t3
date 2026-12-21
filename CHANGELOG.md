@@ -1,5 +1,32 @@
 # Changelog
 
+## [5.17.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.16.0...v5.17.0) (2026-12-21)
+
+
+### Features
+
+* **tor:** show active WebTunnel bridges, switch times and failure history ([b9dd91c](https://github.com/Shu1t3/rospanel-shu1t3/commit/b9dd91c4c2187b0e674afaaadfe861f04326e488))
+
+### Русский
+
+**Перед обновлением** сохраните независимую копию каталога данных. Завершите или откатите начатый перенос мастера на прежней версии. Переведите интеграции с удалённых маршрутов `/api/happ/*` на `/api/external`. [Инструкция по переходу](https://github.com/Shu1t3/rospanel-shu1t3/blob/v5.17.0/docs/MIGRATION.md).
+
+* **Tor и WebTunnel.** Панель показывает мосты с открытыми соединениями, последний успешный маршрут, время смены и до 20 отказов. Адреса и секретные пути мостов в статус не попадают. История сбрасывается при изменении конфигурации или перезапуске службы панели либо агента. Обновите ноды для получения новых данных.
+* **Резервные копии.** Владелец может проверить последнюю локальную копию пробным восстановлением. Аварийное восстановление сохранено. Интерфейс и API переноса мастера удалены.
+* **Happ.** Совместимые старые источники однократно импортируются в раздел внешних серверов в выключенном состоянии. Действующие внешние источники сохраняются.
+* **Сеть.** Текущими правилами портов управляет hostfw. Начальная настройка UFW выполняется только с `--setup-ufw`. Старые постоянные разрешения автоматически не удаляются. Исправлен расчёт портов Mieru.
+* **Docker.** Добавлен iproute2 для AmneziaWG. Для создания интерфейса по-прежнему нужны NET_ADMIN и /dev/net/tun. Загрузка Xray при сборке получила таймауты и повторные попытки.
+
+### English
+
+**Before upgrading**, make an independent backup of the data directory. Finish or roll back any pending master migration on the previous version. Move integrations from the removed `/api/happ/*` routes to `/api/external`. See the [migration guide](https://github.com/Shu1t3/rospanel-shu1t3/blob/v5.17.0/docs/MIGRATION.md).
+
+* **Tor and WebTunnel.** View bridges with open streams, the last successful route, the last switch time and up to 20 failures. Status reports omit bridge addresses and secret paths. History resets on configuration changes or panel or agent restarts. Upgrade nodes to receive these details.
+* **Backups.** Owners can test the latest local backup with a trial restore. Disaster recovery remains available. The master migration UI and API have been removed.
+* **Happ.** Compatible legacy sources are imported once as disabled external subscriptions. Existing external sources are preserved.
+* **Networking.** Hostfw manages ongoing port rules. Initial UFW setup requires `--setup-ufw`. Existing permanent allowances are preserved. Mieru port calculation has been corrected.
+* **Docker.** The image includes iproute2 for AmneziaWG. The interface still requires NET_ADMIN and /dev/net/tun. Xray downloads during builds now have timeouts and retries.
+
 ## [5.16.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.15.0...v5.16.0) (2026-12-18)
 
 
