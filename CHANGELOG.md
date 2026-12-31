@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.18.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.17.0...v5.18.0) (2026-12-31)
+
+
+### Features
+
+* sync upstream v5.21.0 preserving fork safeguards ([fd69074](https://github.com/Shu1t3/rospanel-shu1t3/commit/fd690749c91f8b91f8f8a644e55e12865646176c))
+
 ## [5.17.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.16.0...v5.17.0) (2026-12-21)
 
 
