@@ -831,13 +831,16 @@ func (s *Store) SetPaymentWebhookSecret(secret string) error {
 	return s.setSetting("payment_webhook_secret", secret)
 }
 
-// PendingProviderOrders returns pending orders that were started through a payment
-// provider (for the polling fallback). Stale ones (older than maxAge seconds) are
-// skipped — the caller marks them cancelled. An external system's orders are not here:
-// it confirms or cancels them itself.
-// skip lists providers whose orders wait (a stopped plugin's): left out, they
-// cannot fill the batch and keep every other provider's orders from being checked.
-func (s *Store) PendingProviderOrders(limit int, skip []string) ([]model.PaymentOrder, error) {
+// PendingProviderOrders reads the next page of a bounded poll sweep. Freeze
+// the upper order ID at the first page so new invoices cannot keep the cursor
+// from wrapping. External systems reconcile their own orders. Stopped plugins
+// wait outside the batch until they can answer again.
+func (s *Store) PendingProviderOrders(limit int, skip []string, after, through int64) ([]model.PaymentOrder, int64, error) {
+	if through == 0 {
+		if err := s.rdb.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM payment_orders`).Scan(&through); err != nil {
+			return nil, 0, err
+		}
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -848,12 +851,13 @@ func (s *Store) PendingProviderOrders(limit int, skip []string) ([]model.Payment
 			args = append(args, p)
 		}
 	}
-	args = append(args, limit)
-	return s.listPaymentOrders(
+	args = append(args, after, through, limit)
+	orders, err := s.listPaymentOrders(
 		`SELECT `+orderCols+`
 		 FROM payment_orders o`+orderJoins+`
 		 WHERE o.status = 'pending' AND o.provider != '' AND o.provider_id != '' AND o.provider != ?`+not+`
-		 ORDER BY o.created_at ASC LIMIT ?`, args...)
+		 AND o.id > ? AND o.id <= ? ORDER BY o.id LIMIT ?`, args...)
+	return orders, through, err
 }
 
 // periodsJSON stores the multi-period discounts; none is ”.

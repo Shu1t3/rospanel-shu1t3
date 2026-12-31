@@ -91,6 +91,7 @@ var auditActions = map[string]auditRoute{
 	"POST /api/security/unblock":               set("connPolicyUnblock"),
 	"POST /api/security/bans":                  act(model.AuditIPBanned),
 	"POST /api/security/unban":                 act(model.AuditIPUnbanned),
+	"POST /api/security/trusted/sync":          set("trustedNets"),
 	"POST /api/security/trusted":               set("trustedNets"),
 	"POST /api/settings/probe-block":           set("probeBlock"),
 	"POST /api/settings/watchdog":              set("watchdog"),

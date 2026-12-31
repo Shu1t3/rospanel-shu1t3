@@ -164,6 +164,22 @@ export function onHttp(req) {
 		t.Fatalf("an unknown plugin was not the decoy: %d", rec.Code)
 	}
 
+	// Without final_check the ordinary 24-hour cancellation policy still applies.
+	stale, err := st.CreatePaymentOrder(u.ID, plan.ID, plan.PriceRub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPaymentOrderProvider(stale.ID, key, "old", "https://pay.example/old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ExecForTest(`UPDATE payment_orders SET created_at=1 WHERE id=?`, stale.ID); err != nil {
+		t.Fatal(err)
+	}
+	rt.mgr.PollPendingPayments()
+	if old, err := st.GetPaymentOrder(stale.ID); err != nil || old == nil || old.Status != "cancelled" {
+		t.Fatalf("ordinary stale order = %+v, error %v", old, err)
+	}
+
 	// Switched off, the method is gone from the registry.
 	if _, err := host.Disable(ctx, "paytest"); err != nil {
 		t.Fatal(err)

@@ -158,7 +158,7 @@ NAT64, 6to4 и site-local (защита от подмены DNS).
 |---|---|---|---|
 | `events` | имена событий, `["user.created", …]` | `onEvent` | `users.view`; для `payment.*`, `plan.*`, `balance.*`, `referral.*`, `promo.*` ещё `billing.view`; для `node.*` ничего |
 | `cron` | `[{"name": "sync", "schedule": "*/15 * * * *"}]`, до 10 | функции с этими именами | — |
-| `payment` | `{"label": …, "note": …}` | `payment.create`, `payment.status`, `payment.webhook` | `payments.manage` |
+| `payment` | `{"label": …, "note": …, "final_check": false}` | `payment.create`, `payment.status`, `payment.webhook` | `payments.manage` |
 | `http` | `true` | `onHttp` | — |
 | `hooks` | `["beforeSignup", "beforeDeviceBind"]` | функции с этими именами | `users.view` |
 | `user_fields` | `[{"key", "label"}]`, до 20 | `userFields` | `users.view` |

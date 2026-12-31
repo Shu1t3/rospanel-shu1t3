@@ -495,6 +495,7 @@ func (rt *Router) panelMux() http.Handler {
 	canSecurityManage("POST /api/security/conn-policy", rt.saveConnPolicy)
 	canSecurityView("GET /api/security/trusted", rt.getTrustedNets)
 	canSecurityManage("POST /api/security/trusted", rt.saveTrustedNets)
+	canSecurityManage("POST /api/security/trusted/sync", rt.saveSyncTrust)
 	canSecurityManage("POST /api/security/unblock", rt.unblockIP)
 	// Bans by hand and every ban the panel holds (panel_bans.go).
 	canSecurityView("GET /api/security/bans", rt.listBans)

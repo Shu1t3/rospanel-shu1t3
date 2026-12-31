@@ -849,6 +849,8 @@ func (m *Manager) RecordProbe(ip string, paths int) {
 	}
 	// If auto-blocking is on, drop the scanner at the firewall too. Best-effort and
 	// gated so recording stays the default; a lost block must not affect the request.
+	m.trusted.saveMu.RLock()
+	defer m.trusted.saveMu.RUnlock()
 	if m.probeBlockDue(ip) {
 		if err := m.probeBlock.BlockIP(ip); err != nil {
 			logErr("probe: firewall block failed", "ip", ip, "err", err)

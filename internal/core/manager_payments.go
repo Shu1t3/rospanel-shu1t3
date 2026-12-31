@@ -690,17 +690,30 @@ const providerOrderReuseWindow = 5 * time.Minute
 // status endpoint (ErrNoStatusAPI) are left to their webhook — for those, a missed
 // callback is only ever resolved by the abandoned sweep or by hand.
 func (m *Manager) PollPendingPayments() {
-	orders, err := m.store.PendingProviderOrders(100, m.stoppedPluginProviders())
-	if err != nil || len(orders) == 0 {
+	if !m.payPollRunning.CompareAndSwap(false, true) {
 		return
 	}
+	defer m.payPollRunning.Store(false)
+	const batch = 100
+	orders, through, err := m.store.PendingProviderOrders(batch+1, m.stoppedPluginProviders(), m.payPollAfter, m.payPollThrough)
+	if err != nil {
+		logErr("payment poll: list orders", "err", err)
+		return
+	}
+	m.payPollThrough = through
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	staleBefore := time.Now().Add(-paymentOrderMaxAge).Unix()
 	// One client per provider for the whole sweep, so N pending orders on the same
 	// provider don't rebuild (and re-read the config for) it N times.
 	clients := map[string]payments.Client{}
-	for _, o := range orders {
+	for i, o := range orders {
+		// Start the next tick at the first unattempted invoice, even if a slow
+		// provider exhausted this tick's time budget before the batch filled.
+		if i == batch || ctx.Err() != nil {
+			return
+		}
+		m.payPollAfter = o.ID
 		// Abandoned orders (user never paid) would otherwise be polled forever — one
 		// live provider API call each, every cycle. Age alone does NOT settle that
 		// though: after any outage longer than the max age, every order waiting on us
@@ -725,6 +738,12 @@ func (m *Manager) PollPendingPayments() {
 			}
 			continue
 		}
+		// A poll-only plugin can own its deadline (including a grace period).
+		// After an outage even a day-old invoice needs a definitive answer.
+		// The plugin breaker still suspends repeated failures outside the batch.
+		if checker, ok := client.(interface{ RequiresFinalCheck() bool }); ok && checker.RequiresFinalCheck() {
+			stale = false
+		}
 		res, err := client.Status(ctx, o.ProviderID)
 		if err != nil {
 			if errors.Is(err, payments.ErrUnavailable) {
@@ -740,9 +759,7 @@ func (m *Manager) PollPendingPayments() {
 				logErr("payment poll failed", "order", o.ID, "provider", o.Provider, "err", err)
 				// A provider that keeps erroring on this invoice (404 for one it expired
 				// on its side, a suspended merchant account) would otherwise leave the
-				// order pending forever, polled every cycle. PendingProviderOrders reads a
-				// fixed-size batch, so enough undead orders crowd out the real ones and
-				// genuine payments stop being reconciled at all.
+				// order pending forever, polled every cycle.
 				if stale {
 					m.cancelPendingOrder(o, "abandoned")
 				}
@@ -763,6 +780,7 @@ func (m *Manager) PollPendingPayments() {
 			}
 		}
 	}
+	m.payPollAfter, m.payPollThrough = 0, 0
 }
 
 // cancelPendingOrder cancels a still-pending order on the panel's own initiative

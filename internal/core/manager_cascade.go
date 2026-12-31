@@ -292,35 +292,31 @@ func (m *Manager) cascadeOpts(opts *xray.Options, server int64, master *model.Se
 // NoteNodeSeenIP records the address a node reached the panel from, one per family
 // ("v4 v6"): a node that reaches it over both does not flip the record — and with it
 // its exits' configs — on every sync. A change moves the cascade exits that let it in.
-func (m *Manager) NoteNodeSeenIP(n *model.Node, ip string) {
+func (m *Manager) NoteNodeSeenIP(n *model.Node, ip, token string) {
+	if !n.Enabled {
+		return
+	}
 	a, err := netip.ParseAddr(ip)
-	if err != nil || a.IsLoopback() {
+	if err != nil || a.Zone() != "" || !a.Unmap().IsGlobalUnicast() {
 		return
 	}
-	a = a.Unmap()
-	var v4, v6 string
-	for _, f := range strings.Fields(n.SeenIP) {
-		if p, err := netip.ParseAddr(f); err == nil && p.Is4() {
-			v4 = f
-		} else if err == nil {
-			v6 = f
+	if slices.Contains(strings.Fields(n.SeenIP), a.Unmap().String()) {
+		m.trusted.mu.RLock()
+		retry := m.trusted.nodeIPs == nil
+		m.trusted.mu.RUnlock()
+		if retry {
+			m.refreshTrustedNodes()
 		}
-	}
-	if a.Is4() {
-		v4 = a.String()
-	} else {
-		v6 = a.String()
-	}
-	next := strings.TrimSpace(v4 + " " + v6)
-	if next == n.SeenIP {
 		return
 	}
-	if err := m.store.SetNodeSeenIP(n.ID, next); err != nil {
+	changed, err := m.store.SetNodeSeenIP(n.ID, a.Unmap().String(), token)
+	if err != nil {
 		logErr("nodes: seen address", "node", n.ID, "err", err)
 		return
 	}
-	if m.anyCascade() {
-		m.cascadeMoved()
+	if changed {
+		m.refreshTrustedNodes()
+		m.cascadeChanged()
 	}
 }
 

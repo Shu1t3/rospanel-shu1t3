@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -152,4 +153,67 @@ func TestConfirmProviderOrderAmountMismatch(t *testing.T) {
 	if after, _ := st.GetUser(u.ID); after.ExpireAt == 0 {
 		t.Fatal("unknown amount: plan was not applied (should fail open)")
 	}
+}
+
+// A final-check provider can keep a full batch pending during its grace
+// period. The next provider must still get a turn, and the cursor must wrap
+// even while new orders keep arriving. The registry is global, so do not run
+// this test in parallel.
+func TestPendingPaymentSweepRotates(t *testing.T) {
+	e := newPurchaseEnv(t)
+	waiting, next := &pollTestClient{}, &pollTestClient{}
+	payments.SetExtra(func() []payments.Descriptor {
+		return []payments.Descriptor{
+			{Key: "plugin.wait", New: func(payments.Config) payments.Client { return waiting }},
+			{Key: "plugin.next", New: func(payments.Config) payments.Client { return next }},
+		}
+	})
+	t.Cleanup(func() { payments.SetExtra(func() []payments.Descriptor { return nil }) })
+	for _, key := range []string{"plugin.wait", "plugin.next"} {
+		if err := e.st.SavePaymentProvider(model.PaymentProvider{Key: key, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(key string, n int) {
+		t.Helper()
+		for range n {
+			o, err := e.st.CreatePaymentOrder(e.userID, e.a.ID, e.a.PriceRub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.st.SetPaymentOrderProvider(o.ID, key, fmt.Sprint(o.ID), "https://pay.example"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("plugin.wait", 100)
+	add("plugin.next", 1)
+	if err := e.st.ExecForTest(`UPDATE payment_orders SET created_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	e.m.PollPendingPayments()
+	if waiting.calls != 100 || next.calls != 0 {
+		t.Fatalf("first batch: %d / %d", waiting.calls, next.calls)
+	}
+	add("plugin.next", 100)
+	e.m.PollPendingPayments()
+	if waiting.calls != 100 || next.calls != 1 {
+		t.Fatalf("last page: %d / %d", waiting.calls, next.calls)
+	}
+	e.m.PollPendingPayments()
+	if waiting.calls != 200 || next.calls != 1 {
+		t.Fatalf("cursor failed to wrap: %d / %d", waiting.calls, next.calls)
+	}
+}
+
+type pollTestClient struct {
+	payments.Client
+	calls int
+}
+
+func (c *pollTestClient) RequiresFinalCheck() bool { return true }
+
+func (c *pollTestClient) Status(context.Context, string) (payments.Result, error) {
+	c.calls++
+	return payments.Result{Status: payments.StatusPending}, nil
 }

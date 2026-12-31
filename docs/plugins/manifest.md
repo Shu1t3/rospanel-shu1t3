@@ -159,7 +159,7 @@ sees the new `panel.config`.
 |---|---|---|---|
 | `events` | event names, `["user.created", …]` | `onEvent` | `users.view`; `payment.*`, `plan.*`, `balance.*`, `referral.*`, `promo.*` also `billing.view`; `node.*` nothing |
 | `cron` | `[{"name": "sync", "schedule": "*/15 * * * *"}]`, up to 10 | functions of those names | — |
-| `payment` | `{"label": …, "note": …}` | `payment.create`, `payment.status`, `payment.webhook` | `payments.manage` |
+| `payment` | `{"label": …, "note": …, "final_check": false}` | `payment.create`, `payment.status`, `payment.webhook` | `payments.manage` |
 | `http` | `true` | `onHttp` | — |
 | `hooks` | `["beforeSignup", "beforeDeviceBind"]` | functions of those names | `users.view` |
 | `user_fields` | `[{"key", "label"}]`, up to 20 | `userFields` | `users.view` |

@@ -19,11 +19,11 @@ func keys(ls []DeepLink) []string {
 
 func TestDeepLinksOrderAndOff(t *testing.T) {
 	stock := keys(DeepLinks("https://h/s/t", i18n.EN, &model.Settings{}))
-	if len(stock) != 12 || stock[0] != "happ" {
+	if len(stock) != 13 || stock[0] != "happ" {
 		t.Fatalf("stock order: %v", stock)
 	}
 	got := keys(DeepLinks("https://h/s/t", i18n.EN, &model.Settings{SubApps: "v2rayng, -happ,bogus,v2rayng,-incy"}))
-	if got[0] != "v2rayng" || len(got) != 10 {
+	if got[0] != "v2rayng" || len(got) != 11 {
 		t.Fatalf("ordered: %v", got)
 	}
 	for _, k := range got {
@@ -52,7 +52,7 @@ func TestCustomApps(t *testing.T) {
 		t.Fatalf("custom: %+v", set.SubCustomApps)
 	}
 	key := CustomAppKey(set.SubCustomApps[0].ID)
-	if !strings.HasPrefix(set.SubApps, key+",-shadowrocket,karing,happ,") || strings.Count(set.SubApps, ",") != 12 {
+	if !strings.HasPrefix(set.SubApps, key+",-shadowrocket,karing,happ,") || strings.Count(set.SubApps, ",") != 13 {
 		t.Fatalf("order: %q", set.SubApps)
 	}
 	ls := DeepLinks("https://h/s/t", i18n.EN, set)
@@ -319,4 +319,55 @@ func TestKaringLinkSendsHWID(t *testing.T) {
 		}
 	}
 	t.Fatal("no karing link")
+}
+
+// An operator may have added Ghostlane before it joined the stock catalog.
+// Its key also identifies download links and the wizard's selected client.
+func TestGhostlaneCustomAppSurvivesUpgrade(t *testing.T) {
+	t.Parallel()
+	const url = "https://vpn.example/sub/token"
+	set := &model.Settings{
+		SubCustomApps: []model.SubCustomApp{{ID: "abc", Name: "My client", Link: "GhostLane://add/{url}", Platforms: "Android"}},
+		SubApps:       "xabc,-happ",
+		SubAppLinks:   map[string]map[string][]model.SubAppLink{"xabc": {"android": {{Label: "APK", URL: "https://mirror.example/app.apk"}}}},
+		SubWizardApps: map[string]string{"android": "xabc"},
+	}
+	prefs := ParseAppOrder(set)
+	if len(prefs) != 13 || prefs[0].Key != "xabc" || !prefs[0].Custom || HasApp(set, "ghostlane") {
+		t.Fatalf("custom app duplicated or lost: %q", joinAppOrder(prefs))
+	}
+	if err := SetAppOrder(set, prefs); err != nil {
+		t.Fatal(err)
+	}
+	deep := DeepLinks(url, i18n.EN, set)
+	if deep[0].Key != "xabc" || string(deep[0].Href) != "GhostLane://add/"+url || deep[0].Platform != "Android" {
+		t.Fatalf("custom link changed: %+v", deep[0])
+	}
+	w := Wizard(i18n.EN, set, deep)
+	if len(w) != 1 || w[0].AppIndex != 0 || len(w[0].Links) != 1 || w[0].Links[0].URL != "https://mirror.example/app.apk" {
+		t.Fatalf("custom wizard changed: %+v", w)
+	}
+	prefs[0].On = false
+	if err := SetAppOrder(set, prefs); err != nil {
+		t.Fatal(err)
+	}
+	got := keys(DeepLinks(url, i18n.EN, set))
+	if slices.Contains(got, "xabc") || slices.Contains(got, "ghostlane") {
+		t.Fatalf("disabled app returned: %v", got)
+	}
+	set.SubCustomApps[0].Name = "GHOSTLANE"
+	set.SubCustomApps[0].Link = "myapp://add/{url}"
+	if HasApp(set, "ghostlane") {
+		t.Fatal("duplicate Ghostlane label")
+	}
+}
+
+func TestGhostlaneStockImport(t *testing.T) {
+	t.Parallel()
+	const url = "https://vpn.example/sub/token"
+	set := &model.Settings{SubApps: "ghostlane", SubCustomApps: []model.SubCustomApp{{ID: "bad", Name: "Ghostlane", Link: "ghostlane://broken"}}}
+	deep := DeepLinks(url, i18n.EN, set)
+	if deep[0].Key != "ghostlane" || string(deep[0].Href) != "ghostlane://add/"+url || len(AppLinks(i18n.EN, set, "ghostlane")) != 5 {
+		t.Fatalf("missing stock app: %+v", deep[0])
+	}
 }

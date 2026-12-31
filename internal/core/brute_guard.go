@@ -166,7 +166,13 @@ func (m *Manager) bruteGuardLoop() {
 			line = l
 		}
 		if ip := parseRejectIP(line); m.noteProxyAuthReject(ip) {
-			go m.guard.ban(ip)
+			m.runAsync(func() {
+				m.trusted.saveMu.RLock()
+				defer m.trusted.saveMu.RUnlock()
+				if !m.Trusted(ip) {
+					m.guard.ban(ip)
+				}
+			})
 		}
 	}
 }

@@ -15,6 +15,8 @@ import {
   saveConnPolicy,
   getTrustedNets,
   saveTrustedNets,
+  saveSyncTrust,
+  type NodeAddress,
   type ConnPolicy,
   saveMaintenance,
   saveProbeDetect,
@@ -172,6 +174,8 @@ export function GeneralSettings() {
   const [policySaved, setPolicySaved] = useState<ConnPolicy>(EMPTY_POLICY);
   // Trusted networks ride the Save bar like the policy: an address list is typed, and
   // half of one should not be in force.
+  const [sources, setSources] = useState<NodeAddress[]>([]);
+  const [alsoTrusted, setAlsoTrusted] = useState<string[]>([]);
   const [trusted, setTrusted] = useState<string[]>([]);
   const [trustedSaved, setTrustedSaved] = useState<string[]>([]);
   const [savedStatus, setSavedStatus] = useState<StatusPageSettings>(EMPTY_STATUS);
@@ -242,7 +246,9 @@ export function GeneralSettings() {
           .catch(() => {}),
       canSecView &&
         getTrustedNets()
-          .then(({ nets }) => {
+          .then(({ nets, node_sources, also_trusted }) => {
+            setSources(node_sources ?? []);
+            setAlsoTrusted(also_trusted ?? []);
             setTrusted(nets);
             setTrustedSaved(nets);
           })
@@ -330,7 +336,9 @@ export function GeneralSettings() {
         if (trustedDirty) {
           await saveTrustedNets(trusted);
           // Shown back as the server stored them: "198.51.100.7/24" is 198.51.100.0/24.
-          const { nets } = await getTrustedNets();
+          const { nets, node_sources, also_trusted } = await getTrustedNets();
+          setSources(node_sources ?? []);
+          setAlsoTrusted(also_trusted ?? []);
           setTrusted(nets);
           setTrustedSaved(nets);
         }
@@ -689,6 +697,33 @@ export function GeneralSettings() {
         <SettingRow label={t("general.trusted")} hint={t("general.trustedHint")}>
           <TagsInput value={trusted} onChange={setTrusted} placeholder="203.0.113.10" />
         </SettingRow>
+        {sources.map((src) => {
+          const label = src.name + " · " + src.ip;
+          const key = src.id + "/" + src.ip;
+          if (!src.sync) {
+            return <SettingRow key={key} label={label} hint={t("general.trustedNodes")} />;
+          }
+          return (
+            <ToggleRow
+              key={key}
+              label={label}
+              hint={t("general.syncTrustHint") + (alsoTrusted.includes(src.ip) ? " " + t("general.alsoTrusted") : "")}
+              checked={src.trusted}
+              disabled={isBusy("sync-trust")}
+              onChange={(on) =>
+                run(async () => {
+                  try {
+                    await saveSyncTrust(src.id, src.ip, on);
+                  } finally {
+                    const state = await getTrustedNets();
+                    setSources(state.node_sources ?? []);
+                    setAlsoTrusted(state.also_trusted ?? []);
+                  }
+                }, { key: "sync-trust" })
+              }
+            />
+          );
+        })}
         </ReadOnly>
         )}
         {canSetView && watchdog && (

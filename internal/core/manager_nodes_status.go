@@ -104,6 +104,7 @@ func (m *Manager) SetNodeACME(id int64, target, email, provider string) error {
 	if err := m.store.SetNodeACME(id, target, email, provider, eabKID, eabHMAC); err != nil {
 		return err
 	}
+	m.refreshTrustedNodes()
 	m.nodes.wakeOne(id)
 	return nil
 }

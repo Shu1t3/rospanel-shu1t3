@@ -169,25 +169,44 @@ func TestPlanChange(t *testing.T) {
 	}
 	// B (600) → A (300): 10 days of B are worth 20 days of A.
 	down := Purchase{Kind: model.OrderChange, PlanID: e.a.ID, Devices: 0}
-	quotedAt := time.Now()
-	q, err := e.m.QuotePurchase(e.user(t), down)
-	if err != nil || q.Upgrade || q.TotalRub != 0 {
-		t.Fatalf("downgrade quote = %+v %v", q, err)
+	// Quote both sides of a kopeck boundary at fixed times. One second
+	// later the credit drops from 20,000 to 19,999 kopecks, costing 86.4s
+	// of A before the remaining term is rounded down to whole seconds.
+	at := end - 10*86400
+	buyer := e.user(t)
+	for _, now := range []int64{at, at + 1} {
+		q, _, err := e.m.quotePurchase(buyer, down, now)
+		want := at + 20*86400
+		if now == at+1 {
+			want -= 86
+		}
+		if err != nil || q.Upgrade || q.TotalRub != 0 || q.ExpireAt != want {
+			t.Fatalf("downgrade at %d: quote %+v, err %v, want end %d", now, q, err, want)
+		}
 	}
-	// Every second between setting the end and quoting is worth two of A, so a slow run
-	// (the race detector on a loaded machine) drifts twice as fast as the clock.
-	if got := q.ExpireAt - time.Now().Unix(); got < 20*86400-300 || got > 20*86400+300 {
-		t.Fatalf("downgrade gives %d s, want ~20 days", got)
-	}
+
+	// The purchase re-quotes at its own Unix second. Accept only expiries
+	// possible during the call, including both integer rounding steps.
+	start := time.Now().Unix()
 	if _, err := e.m.BuyFromBalance(ctx, e.userID, down, end); err != nil {
 		t.Fatal(err)
 	}
+	finish := time.Now().Unix()
 	u := e.user(t)
-	// The purchase prices the days left at its own moment, which on a loaded run can be
-	// tens of seconds after the quote — and each of those seconds is worth two of A.
-	lag := 2*int64(time.Since(quotedAt).Seconds()) + 4
-	if d := u.ExpireAt - q.ExpireAt; u.PlanID != e.a.ID || d < -lag || d > 4 || u.DeviceLimit != 2 {
-		t.Fatalf("after downgrade: %+v (quoted end %d)", u, q.ExpireAt)
+	if u.PlanID != e.a.ID || u.DeviceLimit != 2 {
+		t.Fatalf("after downgrade: plan %d, device limit %d", u.PlanID, u.DeviceLimit)
+	}
+	const period = 30 * 86400
+	valid := false
+	for now := start; now <= finish; now++ {
+		credit := (end - now) * 60000 / period
+		if u.ExpireAt == now+credit*period/30000 {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		t.Fatalf("unexpected downgrade expiry %d for purchase during [%d, %d]", u.ExpireAt, start, finish)
 	}
 	// A (300) → B (600) with ~20 days left: pay ~200 ₽, end date stays.
 	up := Purchase{Kind: model.OrderChange, PlanID: e.b.ID, Devices: KeepDevices}
@@ -400,6 +419,47 @@ func TestPerDay(t *testing.T) {
 	}{{199, 30, "6,6 ₽/день"}, {1990, 90, "22 ₽/день"}, {300, 30, "10 ₽/день"}, {1049, 100, "10 ₽/день"}, {1, 365, ""}, {0, 30, ""}, {100, 0, ""}} {
 		if got := perDay("ru", c.rub, c.days); got != c.want {
 			t.Errorf("perDay(%d, %d) = %q, want %q", c.rub, c.days, got, c.want)
+		}
+	}
+}
+
+// B at 25% off is worth 450 ₽ per period, even though its list price
+// is 600 ₽. Ten days buy 150 ₽ of A, or 149.99 ₽ one second later.
+func TestPlanChangeDiscountAndExtraDevices(t *testing.T) {
+	t.Parallel()
+	e := newPurchaseEnv(t)
+	ctx := t.Context()
+	promo := &model.PromoCode{Code: "SAVE25", Kind: model.PromoPercent, Value: 25, Enabled: true}
+	if err := e.m.SavePromo(promo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.RedeemPromo(ctx, e.userID, promo.Code); err != nil {
+		t.Fatal(err)
+	}
+	e.fund(t, 450)
+	if _, err := e.m.BuyPlanFromBalance(ctx, e.userID, e.b.ID, e.user(t).ExpireAt, 1); err != nil {
+		t.Fatal(err)
+	}
+	buyer := e.user(t)
+	at := buyer.ExpireAt - 10*86400
+	for _, tc := range []struct {
+		devices         int
+		elapsed, expiry int64
+		charge          int
+	}{
+		{0, 0, 15 * 86400, 0},
+		{0, 1, 15*86400 - 86, 0},
+		// With one extra device A costs 400 ₽, so a kopeck buys 64.8 seconds.
+		{1, 0, 11*86400 + 6*3600, 0},
+		{1, 1, 11*86400 + 6*3600 - 64, 0},
+		// With two, A costs 500 ₽. The 16.66 or 16.67 ₽ difference rounds up.
+		{2, 0, 10 * 86400, 17},
+		{2, 1, 10 * 86400, 17},
+	} {
+		change := Purchase{Kind: model.OrderChange, PlanID: e.a.ID, Devices: tc.devices}
+		q, _, err := e.m.quotePurchase(buyer, change, at+tc.elapsed)
+		if err != nil || q.Devices != tc.devices || q.Upgrade != (tc.charge > 0) || q.TotalRub != tc.charge || q.ExpireAt != at+tc.expiry {
+			t.Fatalf("case %+v: quote %+v, err %v, want end %d", tc, q, err, at+tc.expiry)
 		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -249,7 +250,7 @@ func DeepLinks(subURL string, lang i18n.Lang, set *model.Settings) []DeepLink {
 }
 
 // appCatalog is every client the page knows — the stock ones, then the operator's
-// own — in the stock order, none left out.
+// own — in the stock order.
 func appCatalog(subURL string, lang i18n.Lang, set *model.Settings) []DeepLink {
 	enc := url.QueryEscape(subURL)
 	// Only the generic platform blurbs are translated; the OS names below are
@@ -280,6 +281,14 @@ func appCatalog(subURL string, lang i18n.Lang, set *model.Settings) []DeepLink {
 		{"nekobox", "NekoBox", "Android", template.URL("sn://subscription?url=" + enc)},
 		{"streisand", "Streisand", "iOS · macOS · tvOS", template.URL("streisand://import/" + subURL)},
 		{"shadowrocket", "Shadowrocket", "iOS · macOS · tvOS", template.URL("shadowrocket://add/sub://" + subB64)},
+	}
+	// Keep a pre-existing Ghostlane entry, even when switched off. Replacing
+	// its key would also discard the operator's wizard choice and mirrors.
+	if !slices.ContainsFunc(set.SubCustomApps, func(c model.SubCustomApp) bool {
+		scheme, _, _ := strings.Cut(c.Link, ":")
+		return (strings.EqualFold(scheme, "ghostlane") || strings.EqualFold(strings.TrimSpace(c.Name), "Ghostlane")) && model.ValidSubCustomAppLink(c.Link)
+	}) {
+		cat = append(cat, DeepLink{"ghostlane", "Ghostlane", all, template.URL("ghostlane://add/" + subURL)})
 	}
 	fill := strings.NewReplacer("{url_enc}", enc, "{url_b64}", subB64, "{url}", subURL)
 	for _, c := range set.SubCustomApps {

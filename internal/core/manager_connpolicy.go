@@ -162,6 +162,12 @@ func (m *Manager) applyPolicyVerdict(userID int64, ip string, v model.Verdict, p
 	if !enforce {
 		return
 	}
+	// Serialize the last check and firewall write with trust changes and removals.
+	m.trusted.saveMu.RLock()
+	defer m.trusted.saveMu.RUnlock()
+	if m.Trusted(ip) {
+		return
+	}
 	now := time.Now()
 	ttl := policyTTL(p)
 	if err := m.store.BlockIP(model.BlockedIP{
@@ -239,6 +245,7 @@ func (m *Manager) PurgePolicyBlocks() {
 // firewall: the kernel forgets everything on restart, and the panel's own record is
 // what says who should still be out.
 func (m *Manager) ApplyPolicyBlocksAtBoot() {
+	m.refreshTrustedNodes()
 	p := m.ConnPolicy()
 	if !p.Enforce || !p.Active() {
 		_ = m.policyBlock.Clear()

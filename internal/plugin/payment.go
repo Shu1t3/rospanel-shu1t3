@@ -44,7 +44,9 @@ func (h *Host) PaymentDescriptors() []payments.Descriptor {
 			Key:   PaymentKeyPrefix + id,
 			Label: pay.Label.Get("ru"),
 			Note:  pay.Note.Get("ru"),
-			New:   func(payments.Config) payments.Client { return &paymentClient{host: h, id: id} },
+			New: func(payments.Config) payments.Client {
+				return &paymentClient{host: h, id: id, finalCheck: pay.FinalCheck}
+			},
 		})
 	}
 	return out
@@ -52,9 +54,13 @@ func (h *Host) PaymentDescriptors() []payments.Descriptor {
 
 // paymentClient is payments.Client over a plugin's payment.* exports.
 type paymentClient struct {
-	host *Host
-	id   string
+	host       *Host
+	id         string
+	finalCheck bool
 }
+
+// RequiresFinalCheck keeps an active poll-only method in charge of its own deadline.
+func (c *paymentClient) RequiresFinalCheck() bool { return c.finalCheck }
 
 type pluginPayment struct {
 	ProviderID    string `json:"provider_id"`

@@ -340,6 +340,10 @@ type Manager struct {
 	// re-reads an unresolved order every 25s, so an alert with no throttle is thousands
 	// of identical Telegram messages a day for one order.
 	payNotice *deviceNotice
+	// Only the active poll advances the in-memory order cursor. Restarting a
+	// sweep after a process restart is safe because confirmation is idempotent.
+	payPollRunning               atomic.Bool
+	payPollAfter, payPollThrough int64
 	// siteNotice keeps a node that sends more destination rows than the panel takes
 	// from logging it on every sync.
 	siteNotice *deviceNotice

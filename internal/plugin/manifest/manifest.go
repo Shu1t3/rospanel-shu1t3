@@ -143,8 +143,9 @@ type CronJob struct {
 
 // Payment declares a payment provider.
 type Payment struct {
-	Label Text `json:"label"`
-	Note  Text `json:"note,omitempty"`
+	FinalCheck bool `json:"final_check,omitempty"` // only an explicit final status closes an active invoice
+	Label      Text `json:"label"`
+	Note       Text `json:"note,omitempty"`
 }
 
 // Channel declares a message delivery channel.

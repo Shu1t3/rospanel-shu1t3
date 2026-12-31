@@ -1,6 +1,8 @@
 package core
 
 import (
+	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/Shu1t3/rospanel-shu1t3/internal/ipblock"
@@ -18,11 +20,12 @@ type trustedState struct {
 	// saveMu makes a save one step: the stored list and the cached one are written
 	// under it together, so two saves racing cannot leave the cache holding the list
 	// that lost in the database.
-	saveMu sync.Mutex
-	mu     sync.RWMutex
-	loaded bool
-	nets   model.TrustedNets
-	list   []string
+	saveMu  sync.RWMutex
+	mu      sync.RWMutex
+	loaded  bool
+	nets    model.TrustedNets
+	list    []string
+	nodeIPs map[netip.Addr]bool
 }
 
 func (m *Manager) trustedLoad() {
@@ -53,12 +56,92 @@ func (m *Manager) TrustedNets() []string {
 	return append([]string{}, m.trusted.list...)
 }
 
-// Trusted reports whether ip falls inside a trusted network.
-func (m *Manager) Trusted(ip string) bool {
+// Node addresses are derived separately so saving the editable list cannot
+// pin an old host or erase an active node. Never trust DNS answers or forwarded
+// request headers: both can point to unrelated clients.
+func (m *Manager) refreshTrustedNodes() {
+	if err := m.loadTrustedNodes(); err != nil {
+		logErr("trusted: cannot read nodes", "err", err)
+	}
+}
+
+func (m *Manager) loadTrustedNodes() error {
+	m.trusted.saveMu.Lock()
+	defer m.trusted.saveMu.Unlock()
+	sources, err := m.store.NodeAddresses()
+	if err != nil {
+		m.trusted.mu.Lock()
+		m.trusted.nodeIPs = nil // fail closed; retry on the next authenticated sync
+		m.trusted.mu.Unlock()
+		return err
+	}
+	ips := make(map[netip.Addr]bool)
+	for _, src := range sources {
+		if src.Trusted {
+			if a, err := netip.ParseAddr(src.IP); err == nil {
+				ips[a] = true
+			}
+		}
+	}
+	m.trusted.mu.Lock()
+	prev := m.trusted.nodeIPs
+	m.trusted.nodeIPs = ips
+	m.trusted.mu.Unlock()
+	var added model.TrustedNets
+	for a := range ips {
+		if !prev[a] {
+			added = append(added, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	if len(added) > 0 {
+		m.liftAutomaticBlocks(added)
+	}
+	return nil
+}
+
+// SetSyncTrust only affects automatic blocks. Manual bans remain authoritative.
+func (m *Manager) SetSyncTrust(id int64, ip string, trust bool) error {
+	a, err := parseBanAddr(ip)
+	if err != nil || !a.IsGlobalUnicast() {
+		return invalidCode("err.banBadIP", "{{ip}}: это не IP-адрес", map[string]any{"ip": ip})
+	}
+	if err := m.store.SetSyncTrust(id, a.String(), trust); err != nil {
+		return err
+	}
+	return m.loadTrustedNodes()
+}
+
+// TrustedNodeIPs returns the effective addresses derived from enabled nodes.
+func (m *Manager) TrustedNodeIPs() []string {
+	m.trusted.mu.RLock()
+	defer m.trusted.mu.RUnlock()
+	out := make([]string, 0, len(m.trusted.nodeIPs))
+	for a := range m.trusted.nodeIPs {
+		out = append(out, a.String())
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A sync exemption protects against automatic blocks only. The operator
+// can still ban a shared exit unless it is in their own trusted list.
+func (m *Manager) manuallyTrusted(ip string) bool {
 	m.trustedLoad()
 	m.trusted.mu.RLock()
 	defer m.trusted.mu.RUnlock()
 	return m.trusted.nets.Contains(ip)
+}
+
+// Trusted reports whether ip is exempt from automatic blocks.
+func (m *Manager) Trusted(ip string) bool {
+	m.trustedLoad()
+	m.trusted.mu.RLock()
+	defer m.trusted.mu.RUnlock()
+	if m.trusted.nets.Contains(ip) {
+		return true
+	}
+	a, err := parseBanAddr(ip)
+	return err == nil && m.trusted.nodeIPs[a]
 }
 
 // SaveTrustedNets validates, stores and applies the list, then lifts whatever the
@@ -79,6 +162,12 @@ func (m *Manager) SaveTrustedNets(entries []string) error {
 	m.trusted.list, m.trusted.nets, m.trusted.loaded = list, nets, true
 	m.trusted.mu.Unlock()
 
+	m.liftAutomaticBlocks(nets)
+	m.liftTrustedBans(nets)
+	return nil
+}
+
+func (m *Manager) liftAutomaticBlocks(nets model.TrustedNets) {
 	// The source policy's blocks are recorded and handed to the nodes, so they come
 	// out the way an operator's own unblock does: the row, the firewall, the fleet.
 	if ips, err := m.store.BlockedIPList(); err == nil {
@@ -90,15 +179,12 @@ func (m *Manager) SaveTrustedNets(entries []string) error {
 			}
 		}
 	}
-	// Bans placed by hand are recorded and handed to the nodes as well.
-	m.liftTrustedBans(nets)
 	// The other two live only in this machine's kernel.
 	liftTrusted(m.probeBlock, nets, "scanner")
 	if m.guard != nil {
 		liftTrusted(m.guard.blocker, nets, "brute-force")
 		m.guard.forget(nets)
 	}
-	return nil
 }
 
 // liftTrusted removes every address inside nets from one block table.

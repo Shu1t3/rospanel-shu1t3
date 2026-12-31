@@ -1,0 +1,30 @@
+{
+  "id": "nano",
+  "version": "1.0.0",
+  "api": 1,
+  "name": {"ru": "Nano (XNO)", "en": "Nano (XNO)", "ar": "نانو (XNO)", "fa": "نانو (XNO)", "zh": "Nano (XNO)"},
+  "description": {
+    "ru": "Оплата в Nano (XNO) прямо на кошелёк оператора: без платёжного сервиса, без комиссии и без ключей в панели. Платёж находится по точной сумме через публичный узел Nano.",
+    "en": "Nano (XNO) paid straight to the operator's own wallet: no payment service, no fee and no keys in the panel. The payment is found by its exact amount through a public Nano node.", "ar": "دفع نانو مباشرة إلى محفظة المشغّل دون مفاتيح في اللوحة. يجري التحقق من المبلغ الدقيق عبر عقدة نانو عامة.", "fa": "پرداخت نانو مستقیم به کیف پول اپراتور بدون ذخیره کلید در پنل. مبلغ دقیق از طریق گره عمومی نانو بررسی می‌شود.", "zh": "Nano 直接支付到运营商钱包，无需在面板中保存密钥。通过公共 Nano 节点核对确切金额。"
+  },
+  "author": "RosPanel",
+  "license": "MIT",
+  "net": ["rainstorm.city", "nanoslo.0x.no"],
+  "settings": [
+    {"key": "account", "kind": "text", "label": {"ru": "Адрес кошелька (nano_…)", "en": "Wallet address (nano_…)", "ar": "عنوان المحفظة (nano_…)", "fa": "آدرس کیف پول (nano_…)", "zh": "钱包地址 (nano_…)"},
+     "help": {"ru": "Сюда приходят платежи. Панель только читает этот счёт.", "en": "Payments arrive here. The panel only reads this account.", "ar": "تصل الدفعات إلى هذا العنوان. صلاحية اللوحة للقراءة فقط.", "fa": "پرداخت‌ها به این نشانی ارسال می‌شوند. پنل فقط حساب را می‌خواند.", "zh": "付款将发送至此地址。面板只能读取该账户。"}},
+    {"key": "rub_per_xno", "kind": "text", "label": {"ru": "Курс: рублей за 1 XNO", "en": "Rate: roubles per 1 XNO", "ar": "سعر 1 XNO بالروبل", "fa": "قیمت ۱ XNO به روبل", "zh": "汇率（每 1 XNO 对应的卢布数）"}, "placeholder": "75.50",
+     "help": {"ru": "Сумма к оплате считается по этому курсу и округляется вверх.", "en": "The amount due is computed at this rate and rounded up.", "ar": "يُحسب المبلغ حسب هذا السعر ويُقرّب إلى الأعلى.", "fa": "مبلغ با این نرخ محاسبه و رو به بالا گرد می‌شود.", "zh": "应付金额按此汇率计算并向上取整。"}},
+    {"key": "node", "kind": "select", "label": {"ru": "Узел Nano", "en": "Nano node", "ar": "عقدة نانو", "fa": "گره نانو", "zh": "Nano 节点"}, "default": "rainstorm",
+     "options": [
+       {"value": "rainstorm", "label": "rainstorm.city"},
+       {"value": "nanoslo", "label": "nanoslo.0x.no"}
+     ]},
+    {"key": "lifetime", "kind": "number", "label": {"ru": "Срок жизни счёта, минут", "en": "Invoice lifetime, minutes", "ar": "صلاحية الفاتورة بالدقائق", "fa": "اعتبار صورت‌حساب به دقیقه", "zh": "账单有效期（分钟）"}, "default": "30"}
+  ],
+  "permissions": ["payments.manage"],
+  "provides": {
+    "payment": {"final_check": true, "label": "Nano (XNO)", "note": {"ru": "Криптовалюта без комиссии, на ваш кошелёк", "en": "Feeless cryptocurrency, to your own wallet", "ar": "عملة رقمية بلا رسوم إلى محفظتك مباشرة", "fa": "رمزارز بدون کارمزد مستقیم به کیف پول شما", "zh": "无需手续费，直接转入您的钱包"}},
+    "http": true
+  }
+}

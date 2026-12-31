@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -67,7 +69,42 @@ func (rt *Router) unblockIP(w http.ResponseWriter, r *http.Request) {
 
 // getTrustedNets returns the networks no automatic ban may touch.
 func (rt *Router) getTrustedNets(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"nets": rt.mgr.TrustedNets()})
+	sources, err := rt.mgr.Store().NodeAddresses()
+	if err != nil {
+		writeManagerErr(w, err)
+		return
+	}
+	alsoTrusted := []string{}
+	for _, src := range sources {
+		if !src.Trusted && rt.mgr.Trusted(src.IP) {
+			alsoTrusted = append(alsoTrusted, src.IP)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nets": rt.mgr.TrustedNets(), "node_ips": rt.mgr.TrustedNodeIPs(),
+		"node_sources": sources, "also_trusted": alsoTrusted,
+	})
+}
+
+func (rt *Router) saveSyncTrust(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID    int64  `json:"id"`
+		IP    string `json:"ip"`
+		Trust bool   `json:"trust"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := rt.mgr.SetSyncTrust(req.ID, req.IP, req.Trust); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErrCode(w, http.StatusConflict, "err.syncAddressChanged", "адрес синхронизации больше не активен — проверьте список")
+			return
+		}
+		writeManagerErr(w, err)
+		return
+	}
+	auditDetails(r, map[string]any{"node_id": req.ID, "ip": req.IP, "trust": req.Trust})
+	writeOK(w)
 }
 
 // saveTrustedNets replaces the list, lifting any automatic ban already inside it.

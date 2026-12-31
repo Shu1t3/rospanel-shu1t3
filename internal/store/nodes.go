@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -354,7 +356,7 @@ func (s *Store) ConsumeJoinToken(raw string) (*model.Node, string, error) {
 	// between) affects zero rows and is treated as "not consumed" — no double-mint and
 	// no clobbering a freshly-regenerated token.
 	res, err := s.db.Exec(
-		`UPDATE nodes SET token_hash = ?, join_token_hash = '', join_expires_at = 0
+		`UPDATE nodes SET token_hash = ?, join_token_hash = '', join_expires_at = 0, seen_ip = '', trusted_sync_ips = ''
 			WHERE id = ? AND join_token_hash = ? AND join_token_hash != ''`,
 		permHash, id, hash,
 	)
@@ -401,7 +403,7 @@ func (s *Store) issueJoinToken(id int64, revoke bool) (string, error) {
 	q := `UPDATE nodes SET join_token_hash = ?, join_expires_at = ? WHERE id = ?`
 	if revoke {
 		q = `UPDATE nodes SET join_token_hash = ?, join_expires_at = ?, token_hash = '',
-			config_hash = '', last_seen = 0 WHERE id = ?`
+			config_hash = '', last_seen = 0, seen_ip = '', trusted_sync_ips = '' WHERE id = ?`
 	}
 	res, err := s.db.Exec(q, joinHash, exp, id)
 	if err != nil {
@@ -768,8 +770,61 @@ func (s *Store) SetNodeAnyTLSEnabled(id int64, enabled bool) error {
 	return err
 }
 
-// SetNodeSeenIP records the address a node reached the panel from, when it changed.
-func (s *Store) SetNodeSeenIP(id int64, ip string) error {
-	_, err := s.db.Exec(`UPDATE nodes SET seen_ip = ? WHERE id = ? AND seen_ip != ?`, ip, id, ip)
-	return err
+// SetNodeSeenIP merges one observation with the latest committed family pair.
+// The caller's snapshot can predate a concurrent sync, disable or rejoin.
+func (s *Store) SetNodeSeenIP(id int64, ip, token string) (bool, error) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Zone() != "" || !a.Unmap().IsGlobalUnicast() || token == "" {
+		return false, nil
+	}
+	a = a.Unmap()
+	hash, err := s.tokenHash(strings.TrimSpace(token))
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	err = s.withTx(func(tx *sql.Tx) error {
+		var seen, approved string
+		err := tx.QueryRow(`SELECT seen_ip, trusted_sync_ips FROM nodes
+			WHERE id = ? AND enabled = 1 AND deleted_at = 0 AND token_hash = ?`, id, hash).Scan(&seen, &approved)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var v4, v6 string
+		for _, f := range strings.Fields(seen) {
+			p, err := netip.ParseAddr(f)
+			if err != nil || p.Zone() != "" || !p.Unmap().IsGlobalUnicast() {
+				continue
+			}
+			if p.Unmap().Is4() {
+				v4 = p.Unmap().String()
+			} else {
+				v6 = p.String()
+			}
+		}
+		if a.Is4() {
+			v4 = a.String()
+		} else {
+			v6 = a.String()
+		}
+		next := strings.TrimSpace(v4 + " " + v6)
+		if next == seen {
+			return nil
+		}
+		// Approval never follows a new NAT address, even when the old IP returns later.
+		keep := slices.DeleteFunc(strings.Fields(approved), func(f string) bool { return f != v4 && f != v6 })
+		res, err := tx.Exec(`UPDATE nodes SET seen_ip = ?, trusted_sync_ips = ?
+			WHERE id = ? AND enabled = 1 AND deleted_at = 0 AND token_hash = ?`,
+			next, strings.Join(keep, " "), id, hash)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		changed = n == 1
+		return err
+	})
+	return changed && err == nil, err
 }

@@ -2104,7 +2104,10 @@ export interface ConnPolicyInfo {
 export const getConnPolicy = () => api<ConnPolicyInfo>('api/security/conn-policy')
 export const saveConnPolicy = (p: ConnPolicy) =>
   api<{ ok: boolean }>('api/security/conn-policy', { method: 'POST', body: JSON.stringify(p) })
-export const getTrustedNets = () => api<{ nets: string[] }>('api/security/trusted')
+export type NodeAddress = { id: number; name: string; ip: string; sync: boolean; trusted: boolean }
+export const saveSyncTrust = (id: number, ip: string, trust: boolean) =>
+  api<{ ok: boolean }>('api/security/trusted/sync', { method: 'POST', body: JSON.stringify({ id, ip, trust }) })
+export const getTrustedNets = () => api<{ nets: string[]; node_ips: string[]; node_sources: NodeAddress[]; also_trusted: string[] }>('api/security/trusted')
 export const saveTrustedNets = (nets: string[]) =>
   api<{ ok: boolean }>('api/security/trusted', { method: 'POST', body: JSON.stringify({ nets }) })
 

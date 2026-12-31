@@ -286,3 +286,48 @@ func TestSubscriptionAcceptsExtSubHeaders(t *testing.T) {
 		t.Fatalf("device count changed on repeat fetch: expected 1, got %d", len(devicesAfter))
 	}
 }
+
+func TestGhostlaneImportWithBrowserAcceptEnforcesHWID(t *testing.T) {
+	t.Parallel()
+	h, mgr, st := nodeAPITestServer(t)
+	u := hwidUser(t, mgr, st, 1, true)
+	set, err := st.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.SubBase64 = false
+	if err := st.SetSubSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(id string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+		req.RemoteAddr = testClientIP + ":40000"
+		req.Header.Set("Accept", "text/html,*/*")
+		req.Header.Set("User-Agent", "Ghostlane/1.0.564 (olcbox)")
+		if id != "" {
+			req.Header.Set(model.HeaderHWID, id)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%q: status %d, want %d", id, rec.Code, want)
+		}
+		link := "vless://" + u.UUID + "@"
+		if want == http.StatusOK {
+			if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") || !strings.Contains(rec.Body.String(), link) {
+				t.Fatalf("%q: missing subscription links", id)
+			}
+		} else if strings.Contains(rec.Body.String(), u.UUID) {
+			t.Fatalf("%q: credentials exposed on refusal", id)
+		}
+	}
+	fetch("", http.StatusForbidden)
+	fetch("first", http.StatusOK)
+	fetch("second", http.StatusForbidden)
+	fetch("first", http.StatusOK)
+	devices, err := st.ListDevices(u.ID)
+	if err != nil || len(devices) != 1 || devices[0].HWID != "first" {
+		t.Fatalf("bound devices: %+v %v", devices, err)
+	}
+}

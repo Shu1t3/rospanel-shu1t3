@@ -153,6 +153,10 @@ on like any other.
   from the card into the dashboard.
 - **Permission:** `payments.manage`.
 - **Statuses:** `paid`, `pending`, `cancelled`, `refunded`.
+- **Final checks.** Set `provides.payment.final_check` to `true` only if the plugin enforces its own
+  expiry, as in [Nano](../../examples/plugins/nano). While the method is active, polling keeps
+  an order pending after 24 hours on a temporary error or a `pending` result. Return `cancelled`
+  only after a successful final lookup. Resolve outstanding invoices before disabling the method.
 - **The amount is required.** `paid` and `refunded` must carry `amount_kopecks` and
   `currency`. The plan is granted only when the amount and currency match the order.
 - **Checking callbacks.** `webhook` must make sure the callback is real

@@ -109,3 +109,33 @@ func TestBanRoutes(t *testing.T) {
 		t.Error("still marked banned after the unban")
 	}
 }
+
+func TestNodeSyncTrustRequiresSecurityManage(t *testing.T) {
+	t.Parallel()
+	rt, st := rolesTestRouter(t)
+	h := rt.panelMux()
+	admin := signIn(t, st, "admin", model.RoleAdmin, false)
+	operator := signIn(t, st, "support", model.RoleOperator, false)
+	n, err := rt.mgr.CreateNode("test", "test.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, token, err := rt.mgr.ConsumeJoinToken(n.RawJoinToken)
+	if err != nil || node == nil {
+		t.Fatalf("join: %v", err)
+	}
+	const ip = "192.0.2.22"
+	rt.mgr.NoteNodeSeenIP(node, ip, token)
+	path := "/api/security/trusted/sync"
+	body := fmt.Sprintf(`{"id":%d,"ip":"%s","trust":true}`, n.ID, ip)
+	if rec := callBody(h, "POST", path, body, operator); rec.Code != 403 || rt.mgr.Trusted(ip) {
+		t.Fatalf("operator: %d", rec.Code)
+	}
+	if rec := callBody(h, "POST", path, body, admin); rec.Code != 200 || !rt.mgr.Trusted(ip) {
+		t.Fatalf("admin: %d %s", rec.Code, rec.Body)
+	}
+	rt.mgr.NoteNodeSeenIP(node, "192.0.2.23", token)
+	if rec := callBody(h, "POST", path, body, admin); rec.Code != 409 || rt.mgr.Trusted(ip) {
+		t.Fatalf("stale page: %d", rec.Code)
+	}
+}
