@@ -1,5 +1,30 @@
 # Changelog
 
+## [5.18.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.17.0...v5.18.0) (2026-12-31)
+
+
+### Features
+
+* sync upstream v5.21.0 preserving fork safeguards ([fd69074](https://github.com/Shu1t3/rospanel-shu1t3/commit/fd690749c91f8b91f8f8a644e55e12865646176c))
+
+### Русский
+
+Перед обновлением сохраните копию каталога данных вместе с ключами. Обновите мастер, затем ноды. Новая миграция SQLite сохраняет разрешения для адресов синхронизации.
+
+* **Защита нод.** Панель исключает IP включённой ноды из автоблокировок, когда заданный IP совпадает с адресом авторизованной синхронизации. Для домена или общего NAT подтвердите адрес в общих настройках безопасности. Защита распространяется на всех за этим IP. Смена адреса и повторная привязка сбрасывают соответствующее разрешение. Ручные запреты сохраняются.
+* **Ghostlane.** Клиент появился на странице подписки. Существующие пользовательские карточки и ограничения устройств сохраняются. Исправлена выдача конфигурации клиентам с заголовком Accept, включающим HTML.
+* **Оплата.** [Опциональный пример Nano](https://github.com/Shu1t3/rospanel-shu1t3/tree/v5.18.0/examples/plugins/nano) проверяет перевод после окончания срока счёта и десятиминутного льготного периода. После сбоя RPC проверку можно повторить. Для включения нужен доверенный RPC и ручная настройка курса. Опрос больших очередей теперь даёт другим провайдерам возможность обработать свои заказы.
+* **Тарифы.** Добавлены тесты округления на границе копейки, в том числе для скидок и дополнительных устройств. Формула расчёта не менялась.
+
+### English
+
+Back up the data directory and its keys before upgrading. Update the master first, then the nodes. A new SQLite migration stores sync address approvals.
+
+* **Node protection.** Enabled nodes are exempt from automatic blocks when their configured IP matches the authenticated sync source. For a hostname or shared NAT, approve the observed address in the general security settings. This exempts everyone sharing that IP. Address changes and rejoining clear the corresponding approval. Manual bans remain in place.
+* **Ghostlane.** Built-in subscription links and client detection preserve custom entries and device limits. Ghostlane now receives its configuration even when its Accept header includes HTML.
+* **Payments.** The [optional Nano example](https://github.com/Shu1t3/rospanel-shu1t3/tree/v5.18.0/examples/plugins/nano) checks for payment after the invoice expires and a ten-minute grace period elapses. Failed RPC requests can be retried. Configure a trusted RPC and maintain the exchange rate manually. Polling rotates through large queues so other providers can make progress.
+* **Plans.** Regression tests now cover rounding at kopeck boundaries with discounts and extra devices. Pricing is unchanged.
+
 ## [5.17.0](https://github.com/Shu1t3/rospanel-shu1t3/compare/v5.16.0...v5.17.0) (2026-12-21)
 
 
